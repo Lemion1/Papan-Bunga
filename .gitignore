@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.local
+
+# SQLite database files
+apps/server/data/*.db
+apps/server/data/*.db-shm
+apps/server/data/*.db-wal
+
+# Uploaded workshop assets and generated vectors
+apps/server/storage/fonts/*
+!apps/server/storage/fonts/.gitkeep
+apps/server/storage/svgs/*
+!apps/server/storage/svgs/.gitkeep
+
+# Capacitor / Android build outputs
+apps/client/android/app/build/
+apps/client/.capacitor/

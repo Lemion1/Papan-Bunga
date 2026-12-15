@@ -1,0 +1,134 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-page: #f6f4ef;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ebe7de;
+  --text-primary: #1c1b18;
+  --text-muted: #4f4c46;
+  --border-strong: #6e6a63;
+  --border-panel: #8a857c;
+  --accent-bg: #9a3412;
+  --accent-bg-hover: #7c2d12;
+  --accent-bg-active: #65230d;
+  --accent-text: #ffffff;
+  --focus-ring: #9a3412;
+  --status-ok-bg: #dcfce7;
+  --status-ok-text: #14532d;
+  --status-ok-border: #15803d;
+  --status-err-bg: #fee2e2;
+  --status-err-text: #7f1d1d;
+  --status-err-border: #b91c1c;
+}
+
+[data-theme='dark'] {
+  --bg-page: #141413;
+  --bg-surface: #1e1e1c;
+  --bg-subtle: #292825;
+  --text-primary: #f3f1ec;
+  --text-muted: #c2beb5;
+  --border-strong: #8c877e;
+  --border-panel: #706c64;
+  --accent-bg: #f59e0b;
+  --accent-bg-hover: #fbbf24;
+  --accent-bg-active: #d97706;
+  --accent-text: #141413;
+  --focus-ring: #fbbf24;
+  --status-ok-bg: #14532d;
+  --status-ok-text: #dcfce7;
+  --status-ok-border: #4ade80;
+  --status-err-bg: #7f1d1d;
+  --status-err-text: #fee2e2;
+  --status-err-border: #f87171;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    line-height: 1.5;
+  }
+
+  a[href],
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.btn-primary {
+  background-color: var(--accent-bg);
+  color: var(--accent-text);
+  border: 2px solid transparent;
+  transition: background-color 120ms ease, transform 80ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-bg-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.btn-primary:active:not(:disabled) {
+  background-color: var(--accent-bg-active);
+  transform: translateY(1px);
+}
+
+.btn-primary:disabled {
+  opacity: 0.65;
+}
+
+.btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 2px solid var(--border-strong);
+  transition: background-color 120ms ease, transform 80ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-subtle);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.btn-secondary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "styro-board-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aplikasi perangkai huruf sterofoam papan bunga Jakarta dan generator vektor CNC (.svg / .tap)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "predev": "npm run build --workspace=@styro/vector-engine",
+    "dev": "concurrently -k -n server,client \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm run dev --workspace=@styro/server",
+    "dev:client": "npm run dev --workspace=@styro/client",
+    "build": "npm run build --workspace=@styro/vector-engine && npm run build --workspace=@styro/server && npm run build --workspace=@styro/client",
+    "typecheck": "npm run typecheck --workspace=@styro/vector-engine && npm run typecheck --workspace=@styro/server && npm run typecheck --workspace=@styro/client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}
