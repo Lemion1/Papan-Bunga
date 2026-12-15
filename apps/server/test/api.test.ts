@@ -35,26 +35,27 @@ describe('@styro/server API integration', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
 
-  it('melakukan seeding 4 font bawaan SIL OFL dan menyajikannya lewat /api/fonts dan /api/health', async () => {
+  it('melakukan seeding 5 font workshop pilihan pengguna dan menyajikannya lewat /api/fonts dan /api/health', async () => {
     const fontsRes = await request(app).get('/api/fonts').expect(200);
-    expect(fontsRes.body.fonts).toHaveLength(4);
+    expect(fontsRes.body.fonts).toHaveLength(5);
 
     const fontIds = (fontsRes.body.fonts as Array<{ id: string }>).map((f) => f.id);
-    expect(fontIds).toContain('builtin-anton');
-    expect(fontIds).toContain('builtin-bebas-neue');
-    expect(fontIds).toContain('builtin-poppins-bold');
-    expect(fontIds).toContain('builtin-pacifico');
+    expect(fontIds).toContain('builtin-playbill');
+    expect(fontIds).toContain('builtin-bernard-mt');
+    expect(fontIds).toContain('builtin-franklin-heavy');
+    expect(fontIds).toContain('builtin-libre-franklin');
+    expect(fontIds).toContain('builtin-sandler');
 
     const healthRes = await request(app).get('/api/health').expect(200);
-    expect(healthRes.body.database.tables.fontsCount).toBe(4);
+    expect(healthRes.body.database.tables.fontsCount).toBe(5);
 
-    const fileRes = await request(app).get('/api/fonts/builtin-anton/file').expect(200);
+    const fileRes = await request(app).get('/api/fonts/builtin-franklin-heavy/file').expect(200);
     expect(fileRes.headers['content-type']).toContain('font/ttf');
     expect(fileRes.body.length).toBeGreaterThan(50_000);
   });
 
   it('mengunggah font .ttf kustom, menolak file rusak/ekstensi salah, melindungi font bawaan, dan menghapus font kustom', async () => {
-    const sampleFontPath = path.join(testCfg.builtinFontsDir, 'BebasNeue-Regular.ttf');
+    const sampleFontPath = path.join(testCfg.builtinFontsDir, 'BernardMTCondensed.ttf');
 
     // Tolak file ekstensi non-font.
     await request(app)
@@ -83,7 +84,7 @@ describe('@styro/server API integration', () => {
     expect(fs.existsSync(path.join(testCfg.fontsDir, uploadedFilename))).toBe(true);
 
     // Font bawaan tidak boleh dihapus.
-    await request(app).delete('/api/fonts/builtin-anton').expect(400);
+    await request(app).delete('/api/fonts/builtin-franklin-heavy').expect(400);
 
     // Hapus font kustom dan pastikan file fisik ikut terhapus.
     await request(app).delete(`/api/fonts/${uploadedId}`).expect(200);
@@ -105,7 +106,7 @@ describe('@styro/server API integration', () => {
           {
             id: 'baris-1',
             text: 'TURUT BERDUKA CITA',
-            fontId: 'builtin-anton',
+            fontId: 'builtin-franklin-heavy',
             letterHeightCm: 10,
             letterSpacingMm: 3,
             arcAngleDeg: 35,
@@ -123,7 +124,7 @@ describe('@styro/server API integration', () => {
           {
             id: 'baris-2',
             text: 'Atas Meninggalnya',
-            fontId: 'builtin-pacifico',
+            fontId: 'builtin-sandler',
             letterHeightCm: 7,
             letterSpacingMm: -1,
             arcAngleDeg: 0,
@@ -141,7 +142,7 @@ describe('@styro/server API integration', () => {
           {
             id: 'baris-3',
             text: 'Bpk. H. Santoso',
-            fontId: 'builtin-poppins-bold',
+            fontId: 'builtin-bernard-mt',
             letterHeightCm: 11,
             letterSpacingMm: 4,
             arcAngleDeg: 0,
@@ -167,6 +168,8 @@ describe('@styro/server API integration', () => {
     expect(createRes.body.job.boardWidthCm).toBe(200);
     expect(createRes.body.job.boardHeightCm).toBe(100);
     expect(createRes.body.compilationSummary.pathCount).toBeGreaterThan(5);
+    expect(createRes.body.compilationSummary.nested).toBe(true);
+    expect(createRes.body.compilationSummary.nestingStats.savedHeightPercent).toBeGreaterThan(20);
 
     const svg90DiskPath = path.join(testCfg.svgsDir, `${jobId}-90dpi.svg`);
     const svg96DiskPath = path.join(testCfg.svgsDir, `${jobId}-96dpi.svg`);
@@ -294,5 +297,26 @@ describe('@styro/server API integration', () => {
         },
       })
       .expect(400);
+    const fakeApkPath = path.join(tmpRoot, 'styro-test.apk');
+    const customApp = createApp(db, {
+      ...testCfg,
+      apkSearchPaths: [fakeApkPath],
+    }).app;
+
+    // Saat file APK belum ada, apkAvailable harus false dan /api/app/apk mengembalikan 404.
+    const noApkVer = await request(customApp).get('/api/app/version').expect(200);
+    expect(noApkVer.body.apkAvailable).toBe(false);
+    expect(noApkVer.body.latestVersionCode).toBeGreaterThanOrEqual(2);
+    await request(customApp).get('/api/app/apk').expect(404);
+
+    // Saat file APK tersedia, /api/app/version dan /api/app/apk menyajikan file APK untuk update Android.
+    fs.writeFileSync(fakeApkPath, Buffer.from('PK-DUMMY-APK-BYTES'));
+    const hasApkVer = await request(customApp).get('/api/app/version').expect(200);
+    expect(hasApkVer.body.apkAvailable).toBe(true);
+    expect(hasApkVer.body.downloadApkUrl).toBe('/api/app/apk');
+
+    const apkRes = await request(customApp).get('/api/app/apk').expect(200);
+    expect(apkRes.headers['content-type']).toContain('application/vnd.android.package-archive');
+    expect(apkRes.headers['content-disposition']).toContain('.apk');
   });
 });

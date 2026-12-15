@@ -1,9 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
 import { serverConfig, type ServerPathsConfig } from './config.js';
 import type { SqliteDatabase } from './db/connection.js';
 import { HttpError } from './httpError.js';
+import { createAppUpdateRouter } from './routes/appUpdate.js';
 import { createFontsRouter } from './routes/fonts.js';
 import { createHealthRouter } from './routes/health.js';
 import { createJobsRouter } from './routes/jobs.js';
@@ -31,9 +34,29 @@ export function createApp(
   app.use('/storage/fonts', express.static(cfg.fontsDir));
   app.use('/storage/svgs', express.static(cfg.svgsDir));
 
+  app.use('/api/app', createAppUpdateRouter(cfg));
   app.use('/api/health', createHealthRouter(db));
   app.use('/api/fonts', createFontsRouter(fontService, cfg));
   app.use('/api/jobs', createJobsRouter(jobService));
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({
+      error: 'Endpoint tidak ditemukan',
+    });
+  });
+
+  // Sajikan hasil build React (apps/client/dist) pada port yang sama agar Home Hosting cukup 1 perintah & 1 port.
+  const clientIndexHtml = path.join(cfg.clientDistDir, 'index.html');
+  if (fs.existsSync(clientIndexHtml)) {
+    app.use(express.static(cfg.clientDistDir));
+    app.get('*', (req: Request, res: Response, next: NextFunction) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/storage')) {
+        next();
+        return;
+      }
+      res.sendFile(clientIndexHtml);
+    });
+  }
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({

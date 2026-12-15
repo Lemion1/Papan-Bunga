@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   BasicTapGCodeExporter,
+  DEFAULT_NESTING_CONFIG,
   compileBoardGeometry,
   exportCompiledBoardToSvg,
   type BoardDesignSpec,
@@ -12,6 +13,8 @@ import {
   type GCodeExporterConfig,
   type JobDto,
   type JobStatus,
+  type NestingConfig,
+  type NestingStats,
   type TemplateKey,
   type TextLineSpec,
   type UpdateJobRequest,
@@ -42,8 +45,11 @@ interface JobRow {
 
 export interface JobCompilationSummary {
   pathCount: number;
+  sheetCount: number;
   contentBoundsMm: BoundingBoxMm | null;
   autoAligned: boolean;
+  nested: boolean;
+  nestingStats: NestingStats | null;
 }
 
 const VALID_TEMPLATES = new Set<TemplateKey>([
@@ -82,6 +88,7 @@ function mapRowToDto(row: JobRow): JobDto {
     marginMm: Number(row.margin_mm),
     autoAlignOrigin: row.auto_align_origin === 1,
     dpiMode: row.dpi_mode,
+    sheetCount: Math.max(1, Number((design as { sheetCount?: number }).sheetCount ?? 1)),
     status: row.status,
     cutAt: row.cut_at,
     createdAt: row.created_at,
@@ -151,7 +158,19 @@ export class JobService {
 
       const letterHeightCm = Number(rawLine.letterHeightCm);
       if (!Number.isFinite(letterHeightCm) || letterHeightCm <= 0 || letterHeightCm > 200) {
-        throw new HttpError(400, `Tinggi huruf pada baris ke-${index + 1} harus antara 0.5 hingga 200 cm.`);
+        throw new HttpError(400, `Tinggi kalimat pada baris ke-${index + 1} harus antara 0.5 hingga 200 cm.`);
+      }
+
+      let targetWidthCm: number | undefined;
+      if (rawLine.targetWidthCm !== undefined && rawLine.targetWidthCm !== null) {
+        const parsedWidth = Number(rawLine.targetWidthCm);
+        if (!Number.isFinite(parsedWidth) || parsedWidth <= 0 || parsedWidth > 1000) {
+          throw new HttpError(
+            400,
+            `Lebar kalimat pada baris ke-${index + 1} harus antara 1 hingga 1000 cm.`
+          );
+        }
+        targetWidthCm = parsedWidth;
       }
 
       if (text.trim().length > 0) {
@@ -174,6 +193,7 @@ export class JobService {
         text,
         fontId,
         letterHeightCm,
+        targetWidthCm,
         heightMetric: rawLine.heightMetric === 'emSize' ? 'emSize' : 'capHeight',
         letterSpacingMm: Number.isFinite(Number(rawLine.letterSpacingMm))
           ? Number(rawLine.letterSpacingMm)
@@ -186,6 +206,10 @@ export class JobService {
           thicknessMm: Number.isFinite(Number(bridgeRaw.thicknessMm))
             ? Math.max(0.8, Number(bridgeRaw.thicknessMm))
             : 4,
+          lengthMm:
+            bridgeRaw.lengthMm !== undefined && Number.isFinite(Number(bridgeRaw.lengthMm))
+              ? Math.max(0, Math.min(100, Number(bridgeRaw.lengthMm)))
+              : undefined,
           positionMode,
           verticalRatioPercent: Number.isFinite(Number(bridgeRaw.verticalRatioPercent))
             ? Math.max(0, Math.min(100, Number(bridgeRaw.verticalRatioPercent)))
@@ -194,9 +218,9 @@ export class JobService {
             ? Math.max(0.2, Number(bridgeRaw.overlapMm))
             : 1.2,
         },
-        xMm: Number.isFinite(Number(rawLine.xMm)) ? Number(rawLine.xMm) : 0,
+        xMm: Number.isFinite(Number(rawLine.xMm)) ? Number(rawLine.xMm) : 20,
         yMm: Number.isFinite(Number(rawLine.yMm)) ? Number(rawLine.yMm) : 40 + index * 140,
-        alignCenter: rawLine.alignCenter !== undefined ? Boolean(rawLine.alignCenter) : true,
+        alignCenter: rawLine.alignCenter !== undefined ? Boolean(rawLine.alignCenter) : false,
       };
     });
 
@@ -204,12 +228,30 @@ export class JobService {
       throw new HttpError(400, 'Isi minimal satu baris teks sebelum membuat file vektor.');
     }
 
+    const rawNesting = d.nesting;
+    const nesting: NestingConfig = {
+      enabled: rawNesting?.enabled !== undefined ? Boolean(rawNesting.enabled) : DEFAULT_NESTING_CONFIG.enabled,
+      partGapMm:
+        rawNesting && Number.isFinite(Number(rawNesting.partGapMm))
+          ? Math.max(1, Math.min(50, Number(rawNesting.partGapMm)))
+          : DEFAULT_NESTING_CONFIG.partGapMm,
+      allowRotation:
+        rawNesting?.allowRotation !== undefined
+          ? Boolean(rawNesting.allowRotation)
+          : DEFAULT_NESTING_CONFIG.allowRotation,
+      straightenArcPieces:
+        rawNesting?.straightenArcPieces !== undefined
+          ? Boolean(rawNesting.straightenArcPieces)
+          : DEFAULT_NESTING_CONFIG.straightenArcPieces,
+    };
+
     return {
       widthCm,
       heightCm,
       autoAlignOrigin,
       originMarginMm,
       dpiMode,
+      nesting,
       lines: normalizedLines,
     };
   }
@@ -226,24 +268,39 @@ export class JobService {
 
     const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
       applyAutoAlignOrigin: design.autoAlignOrigin,
+      applyNesting: design.nesting?.enabled ?? true,
     });
 
-    const svg90Content = exportCompiledBoardToSvg(compiled, { dpiMode: 'inkscape_90' });
-    const svg96Content = exportCompiledBoardToSvg(compiled, { dpiMode: 'inkscape_96' });
+    (design as BoardDesignSpec & { sheetCount?: number }).sheetCount = compiled.sheetCount;
 
     const svg90Filename = `${jobId}-90dpi.svg`;
     const svg96Filename = `${jobId}-96dpi.svg`;
 
-    fs.writeFileSync(path.join(this.cfg.svgsDir, svg90Filename), svg90Content, 'utf8');
-    fs.writeFileSync(path.join(this.cfg.svgsDir, svg96Filename), svg96Content, 'utf8');
+    for (let s = 0; s < compiled.sheetCount; s++) {
+      const svg90Content = exportCompiledBoardToSvg(compiled, {
+        dpiMode: 'inkscape_90',
+        sheetIndex: s,
+      });
+      const svg96Content = exportCompiledBoardToSvg(compiled, {
+        dpiMode: 'inkscape_96',
+        sheetIndex: s,
+      });
+      const file90 = s === 0 ? svg90Filename : `${jobId}-s${s + 1}-90dpi.svg`;
+      const file96 = s === 0 ? svg96Filename : `${jobId}-s${s + 1}-96dpi.svg`;
+      fs.writeFileSync(path.join(this.cfg.svgsDir, file90), svg90Content, 'utf8');
+      fs.writeFileSync(path.join(this.cfg.svgsDir, file96), svg96Content, 'utf8');
+    }
 
     return {
       svg90Filename,
       svg96Filename,
       summary: {
         pathCount: compiled.paths.length,
+        sheetCount: compiled.sheetCount,
         contentBoundsMm: compiled.contentBoundsMm,
         autoAligned: compiled.autoAligned,
+        nested: compiled.nested,
+        nestingStats: compiled.nestingStats,
       },
     };
   }
@@ -442,7 +499,8 @@ export class JobService {
 
   getJobSvg(
     id: string,
-    requestedDpi?: '90' | '96'
+    requestedDpi?: '90' | '96',
+    sheetNumber = 1
   ): { svgContent: string; downloadFilename: string; dpiMode: DpiMode } {
     const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
     if (!row) {
@@ -456,8 +514,16 @@ export class JobService {
           ? 'inkscape_90'
           : row.dpi_mode;
 
-    const storedRel = dpiMode === 'inkscape_96' ? row.svg_96_path : row.svg_90_path;
-    const expectedFilename = storedRel ?? `${row.id}-${dpiMode === 'inkscape_96' ? '96' : '90'}dpi.svg`;
+    const sheetIdx = Math.max(0, Math.floor(sheetNumber) - 1);
+    const dpiSuffix = dpiMode === 'inkscape_96' ? '96' : '90';
+    const storedRel = sheetIdx === 0
+      ? (dpiMode === 'inkscape_96' ? row.svg_96_path : row.svg_90_path)
+      : `${row.id}-s${sheetIdx + 1}-${dpiSuffix}dpi.svg`;
+    const expectedFilename =
+      storedRel ??
+      (sheetIdx === 0
+        ? `${row.id}-${dpiSuffix}dpi.svg`
+        : `${row.id}-s${sheetIdx + 1}-${dpiSuffix}dpi.svg`);
     const fullPath = path.join(this.cfg.svgsDir, expectedFilename);
 
     let svgContent: string;
@@ -467,41 +533,47 @@ export class JobService {
       const design = JSON.parse(row.design_json) as BoardDesignSpec;
       const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
         applyAutoAlignOrigin: design.autoAlignOrigin,
+        applyNesting: design.nesting?.enabled ?? true,
       });
-      svgContent = exportCompiledBoardToSvg(compiled, { dpiMode });
+      svgContent = exportCompiledBoardToSvg(compiled, { dpiMode, sheetIndex: sheetIdx });
       fs.mkdirSync(this.cfg.svgsDir, { recursive: true });
       fs.writeFileSync(fullPath, svgContent, 'utf8');
     }
 
     const dpiLabel = dpiMode === 'inkscape_96' ? '96dpi' : '90dpi';
-    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}-${dpiLabel}.svg`;
+    const sheetTag = sheetIdx > 0 ? `-lembar${sheetIdx + 1}` : '';
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}${sheetTag}-${dpiLabel}.svg`;
 
     return { svgContent, downloadFilename, dpiMode };
   }
 
   getJobTap(
     id: string,
-    gcodeConfig: Partial<GCodeExporterConfig> = {}
+    gcodeConfig: Partial<GCodeExporterConfig> = {},
+    sheetNumber = 1
   ): { tapContent: string; downloadFilename: string } {
     const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
     if (!row) {
       throw new HttpError(404, 'Pekerjaan tidak ditemukan.');
     }
 
+    const sheetIdx = Math.max(0, Math.floor(sheetNumber) - 1);
     const design = JSON.parse(row.design_json) as BoardDesignSpec;
     const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
       applyAutoAlignOrigin: design.autoAlignOrigin,
+      applyNesting: design.nesting?.enabled ?? true,
     });
 
     const tapContent = this.gcodeExporter.exportFromSvgPaths(
-      compiled.paths.map((p) => p.pathDataMm),
+      compiled.paths.filter((p) => p.sheetIndex === sheetIdx).map((p) => p.pathDataMm),
       {
         boardHeightMm: compiled.boardHeightMm,
         ...gcodeConfig,
       }
     );
 
-    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}.tap`;
+    const sheetTag = sheetIdx > 0 ? `-lembar${sheetIdx + 1}` : '';
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}${sheetTag}.tap`;
     return { tapContent, downloadFilename };
   }
 }

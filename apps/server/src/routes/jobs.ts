@@ -87,8 +87,13 @@ export function createJobsRouter(jobService: JobService): Router {
       const dpiQuery = req.query.dpi === '96' ? '96' : req.query.dpi === '90' ? '90' : undefined;
       const isDownload = req.query.download === '1' || req.query.download === 'true';
       const isPreview = req.query.preview === '1' || req.query.preview === 'true';
+      const sheetNum = parseOptionalNumber(req.query.sheet) ?? 1;
 
-      const { svgContent, downloadFilename } = jobService.getJobSvg(req.params.id, dpiQuery);
+      const { svgContent, downloadFilename } = jobService.getJobSvg(
+        req.params.id,
+        dpiQuery,
+        sheetNum
+      );
       // Pada thumbnail kecil, garis 0.2mm di papan 2000mm nyaris tak terlihat; non-scaling-stroke menjaganya tetap tajam saat preview.
       const outputSvg = isPreview
         ? svgContent.replace(
@@ -148,7 +153,12 @@ export function createJobsRouter(jobService: JobService): Router {
           .filter((line) => line.length > 0);
       }
 
-      const { tapContent, downloadFilename } = jobService.getJobTap(req.params.id, overrides);
+      const sheetNum = parseOptionalNumber(req.query.sheet) ?? 1;
+      const { tapContent, downloadFilename } = jobService.getJobTap(
+        req.params.id,
+        overrides,
+        sheetNum
+      );
 
       if (isDownload) {
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -193,7 +203,12 @@ export function createJobsRouter(jobService: JobService): Router {
         overrides.flipY = true;
       }
 
-      const { tapContent, downloadFilename } = jobService.getJobTap(req.params.id, overrides);
+      const sheetNum = parseOptionalNumber(req.query.sheet) ?? 1;
+      const { tapContent, downloadFilename } = jobService.getJobTap(
+        req.params.id,
+        overrides,
+        sheetNum
+      );
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       if (isDownload) {
         res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);

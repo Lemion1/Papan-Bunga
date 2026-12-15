@@ -1,5 +1,6 @@
-Built-in workshop fonts bundled with Styro Board Studio:
-- Anton-Regular.ttf (SIL Open Font License 1.1, Google Fonts)
-- BebasNeue-Regular.ttf (SIL Open Font License 1.1, Google Fonts)
-- Poppins-Bold.ttf (SIL Open Font License 1.1, Google Fonts)
-- Pacifico-Regular.ttf (SIL Open Font License 1.1, Google Fonts)
+Workshop-provided font files in Styro Board Studio:
+- Playbill.ttf (Playbill)
+- BernardMTCondensed.ttf (Bernard MT Condensed)
+- FranklinGothicHeavy.ttf (Franklin Gothic Heavy / FRAHV.TTF)
+- LibreFranklin-Black.ttf (Libre Franklin Black)
+- Sandler.otf (Sandler)

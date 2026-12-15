@@ -35,32 +35,39 @@ interface BuiltinFontSpec {
 
 export const BUILTIN_FONTS: BuiltinFontSpec[] = [
   {
-    id: 'builtin-anton',
-    name: 'Anton (Balok Tebal)',
-    category: 'block',
-    filename: 'Anton-Regular.ttf',
+    id: 'builtin-playbill',
+    name: 'Playbill',
+    category: 'serif',
+    filename: 'Playbill.ttf',
     format: 'ttf',
   },
   {
-    id: 'builtin-bebas-neue',
-    name: 'Bebas Neue (Balok Tinggi)',
-    category: 'block',
-    filename: 'BebasNeue-Regular.ttf',
+    id: 'builtin-bernard-mt',
+    name: 'Bernard MT Condensed',
+    category: 'serif',
+    filename: 'BernardMTCondensed.ttf',
     format: 'ttf',
   },
   {
-    id: 'builtin-poppins-bold',
-    name: 'Poppins Bold (Balok Besar/Kecil)',
+    id: 'builtin-franklin-heavy',
+    name: 'Franklin Gothic Heavy',
     category: 'block',
-    filename: 'Poppins-Bold.ttf',
+    filename: 'FranklinGothicHeavy.ttf',
     format: 'ttf',
   },
   {
-    id: 'builtin-pacifico',
-    name: 'Pacifico (Script Sambung)',
+    id: 'builtin-libre-franklin',
+    name: 'Libre Franklin Black',
+    category: 'block',
+    filename: 'LibreFranklin-Black.ttf',
+    format: 'ttf',
+  },
+  {
+    id: 'builtin-sandler',
+    name: 'Sandler',
     category: 'script',
-    filename: 'Pacifico-Regular.ttf',
-    format: 'ttf',
+    filename: 'Sandler.otf',
+    format: 'otf',
   },
 ];
 
@@ -100,6 +107,18 @@ export class FontService {
   seedBuiltinFonts(): void {
     fs.mkdirSync(this.cfg.fontsDir, { recursive: true });
 
+    // Bersihkan font bawaan yang sudah tidak terdaftar di BUILTIN_FONTS dari database lokal.
+    const activeBuiltinIds = new Set(BUILTIN_FONTS.map((b) => b.id));
+    const existingBuiltins = this.db
+      .prepare<FontRow>('SELECT * FROM fonts WHERE is_builtin = 1')
+      .all();
+    for (const row of existingBuiltins) {
+      if (!activeBuiltinIds.has(row.id)) {
+        this.db.prepare('DELETE FROM fonts WHERE id = ?').run(row.id);
+        fs.rmSync(path.join(this.cfg.fontsDir, row.filename), { force: true });
+      }
+    }
+
     for (const spec of BUILTIN_FONTS) {
       const sourcePath = path.join(this.cfg.builtinFontsDir, spec.filename);
       if (!fs.existsSync(sourcePath)) {
@@ -117,9 +136,17 @@ export class FontService {
 
       this.db
         .prepare(
-          `INSERT OR IGNORE INTO fonts
+          `INSERT INTO fonts
             (id, name, family, category, filename, original_name, format, is_builtin, file_size)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             family = excluded.family,
+             category = excluded.category,
+             filename = excluded.filename,
+             original_name = excluded.original_name,
+             format = excluded.format,
+             file_size = excluded.file_size`
         )
         .run(
           spec.id,
@@ -131,6 +158,42 @@ export class FontService {
           spec.format,
           buffer.byteLength
         );
+    }
+
+    // Auto-scan file .ttf/.otf tambahan yang disalin manual oleh pengguna ke assets/builtin-fonts/.
+    if (fs.existsSync(this.cfg.builtinFontsDir)) {
+      const knownFiles = new Set(BUILTIN_FONTS.map((b) => b.filename.toLowerCase()));
+      const entries = fs.readdirSync(this.cfg.builtinFontsDir);
+      for (const entry of entries) {
+        const ext = path.extname(entry).toLowerCase();
+        if ((ext !== '.ttf' && ext !== '.otf') || knownFiles.has(entry.toLowerCase())) {
+          continue;
+        }
+        const sourcePath = path.join(this.cfg.builtinFontsDir, entry);
+        const targetPath = path.join(this.cfg.fontsDir, entry);
+        if (!fs.existsSync(targetPath)) {
+          fs.copyFileSync(sourcePath, targetPath);
+        }
+        try {
+          const buffer = fs.readFileSync(targetPath);
+          const slug = sanitizeBaseName(entry).toLowerCase();
+          const autoId = `builtin-${slug}`;
+          const parsed = parseFontBuffer(autoId, buffer);
+          const familyName = parsed.font.names?.fontFamily?.en || sanitizeBaseName(entry);
+          const fullName = parsed.font.names?.fullName?.en || familyName;
+          const format: FontFormat = ext === '.otf' ? 'otf' : 'ttf';
+
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO fonts
+                (id, name, family, category, filename, original_name, format, is_builtin, file_size)
+               VALUES (?, ?, ?, 'custom', ?, ?, ?, 1, ?)`
+            )
+            .run(autoId, fullName, familyName, entry, entry, format, buffer.byteLength);
+        } catch {
+          // Lewati file font tidak valid di folder builtin-fonts.
+        }
+      }
     }
 
     this.reloadRegistry();

@@ -12,6 +12,8 @@
     "dev": "concurrently -k -n server,client \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "npm run dev --workspace=@styro/server",
     "dev:client": "npm run dev --workspace=@styro/client",
+    "host": "npm run build && npm run start --workspace=@styro/server",
+    "host:fast": "npm run start --workspace=@styro/server",
     "build": "npm run build --workspace=@styro/vector-engine && npm run build --workspace=@styro/server && npm run build --workspace=@styro/client",
     "typecheck": "npm run typecheck --workspace=@styro/vector-engine && npm run typecheck --workspace=@styro/server && npm run typecheck --workspace=@styro/client",
     "test": "npm run test --workspace=@styro/vector-engine && npm run test --workspace=@styro/server",
