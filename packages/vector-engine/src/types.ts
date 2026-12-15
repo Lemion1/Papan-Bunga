@@ -4,6 +4,8 @@ export type JoinMode = 'normal' | 'bridge' | 'weld';
 
 export type BridgeVerticalPosition = 'bottom' | 'middle' | 'custom';
 
+export type HeightMetricMode = 'capHeight' | 'emSize';
+
 export type FontCategory = 'block' | 'script' | 'serif' | 'custom';
 
 export type FontFormat = 'ttf' | 'otf';
@@ -13,6 +15,13 @@ export type TemplateKey = 'duka_cita' | 'selamat_sukses' | 'happy_wedding' | 'cu
 export type JobStatus = 'ready' | 'cut';
 
 export type CuttingMachineMode = 'router' | 'hotwire';
+
+export interface BoundingBoxMm {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface BridgeConfig {
   thicknessMm: number;
@@ -26,11 +35,14 @@ export interface TextLineSpec {
   text: string;
   fontId: string;
   letterHeightCm: number;
+  heightMetric?: HeightMetricMode;
   letterSpacingMm: number;
   arcAngleDeg: number;
   joinMode: JoinMode;
   bridge: BridgeConfig;
+  // Posisi tepi kiri baris (mm) saat alignCenter bernilai false.
   xMm: number;
+  // Posisi tepi atas baris (mm) dari sisi atas lembaran sterofoam.
   yMm: number;
   alignCenter: boolean;
 }
@@ -44,18 +56,51 @@ export interface BoardDesignSpec {
   lines: TextLineSpec[];
 }
 
+export interface CompiledPathEntry {
+  lineId: string;
+  wordIndex: number;
+  pathDataMm: string;
+  boundsMm: BoundingBoxMm;
+  outerContours: number;
+  innerHoles: number;
+}
+
+export interface CompiledBoardResult {
+  boardWidthMm: number;
+  boardHeightMm: number;
+  contentBoundsMm: BoundingBoxMm | null;
+  autoAligned: boolean;
+  appliedOffsetMm: { dx: number; dy: number };
+  paths: CompiledPathEntry[];
+}
+
+export interface CompileBoardOptions {
+  applyAutoAlignOrigin?: boolean;
+}
+
+export interface SvgExportOptions {
+  dpiMode?: DpiMode;
+  applyAutoAlignOrigin?: boolean;
+  strokeColor?: string;
+  strokeWidthMm?: number;
+  precision?: number;
+}
+
 export interface GCodeExporterConfig {
   header: string[];
   footer: string[];
   feedRate: number;
+  plungeRate?: number;
   zSafe: number;
   zCut: number;
   flattenToleranceMm: number;
   mode: CuttingMachineMode;
+  flipY?: boolean;
+  boardHeightMm?: number;
 }
 
 export interface GCodeExporter {
-  exportFromSvgPaths(svgPathDataList: string[], config: GCodeExporterConfig): string;
+  exportFromSvgPaths(svgPathDataListMm: string[], config?: Partial<GCodeExporterConfig>): string;
 }
 
 export interface HealthCheckResponse {
