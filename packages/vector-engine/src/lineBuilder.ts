@@ -12,6 +12,7 @@ import type { BoundingBoxMm, BridgeConfig, CompiledPathEntry, TextLineSpec } fro
 interface PlacedGlyphRecord {
   item: paper.PathItem;
   wordIndex: number;
+  spaceGapBeforeMm: number;
   centerX: number;
   arcAnchor: paper.Point;
   tangentAngleDeg: number;
@@ -192,8 +193,23 @@ function createBridgeBetweenPair(
     ? chosenHits.maxLeftHitOnRight + overlapMm
     : rightLocal.bounds.left + overlapMm;
 
-  const xStart = Math.max(leftLocal.bounds.left + 0.15, rawStartX);
-  const xEnd = Math.min(rightLocal.bounds.right - 0.15, rawEndX);
+  let desiredStartX = rawStartX;
+  let desiredEndX = rawEndX;
+  const requestedLen =
+    typeof bridgeConfig.lengthMm === 'number' && Number.isFinite(bridgeConfig.lengthMm)
+      ? bridgeConfig.lengthMm
+      : 0;
+
+  if (requestedLen > 0) {
+    const currentSpan = rawEndX - rawStartX;
+    const targetSpan = Math.max(currentSpan, requestedLen + overlapMm * 2);
+    const midX = (rawStartX + rawEndX) * 0.5;
+    desiredStartX = midX - targetSpan * 0.5;
+    desiredEndX = midX + targetSpan * 0.5;
+  }
+
+  const xStart = Math.max(leftLocal.bounds.left + 0.15, desiredStartX);
+  const xEnd = Math.min(rightLocal.bounds.right - 0.15, desiredEndX);
 
   if (xEnd - xStart <= 0.1) {
     return null;
@@ -212,11 +228,31 @@ function createBridgeBetweenPair(
   return bridgeRect;
 }
 
+function uniteItemsBalanced(items: paper.PathItem[]): paper.PathItem {
+  if (items.length === 1) {
+    return items[0]!;
+  }
+  let current = items;
+  while (current.length > 1) {
+    const next: paper.PathItem[] = [];
+    for (let i = 0; i < current.length; i += 2) {
+      if (i + 1 < current.length) {
+        next.push(current[i]!.unite(current[i + 1]!, { insert: false }));
+      } else {
+        next.push(current[i]!);
+      }
+    }
+    current = next;
+  }
+  return current[0]!;
+}
+
 export interface BuiltLineItems {
   lineId: string;
   entries: Array<{
     wordIndex: number;
     item: paper.PathItem;
+    averageTangentDeg: number;
   }>;
 }
 
@@ -249,6 +285,7 @@ export function buildTextLineItems(
   let cursorX = 0;
   let wordIndex = 0;
   let hasGlyphInCurrentWord = false;
+  let pendingSpaceGapMm = 0;
   let prevGlyph: opentype.Glyph | null = null;
 
   for (const ch of chars) {
@@ -261,6 +298,7 @@ export function buildTextLineItems(
         spaceAdvMm + Math.max(0, lineSpec.letterSpacingMm * 0.5)
       );
       cursorX += effectiveSpaceMm;
+      pendingSpaceGapMm += effectiveSpaceMm;
       prevGlyph = null;
       if (hasGlyphInCurrentWord) {
         wordIndex++;
@@ -284,14 +322,24 @@ export function buildTextLineItems(
       placedGlyphs.push({
         item: glyphItem,
         wordIndex,
+        spaceGapBeforeMm: placedGlyphs.length > 0 && !hasGlyphInCurrentWord ? pendingSpaceGapMm : 0,
         centerX,
         arcAnchor: new scope.Point(centerX, 0),
         tangentAngleDeg: 0,
       });
       hasGlyphInCurrentWord = true;
+      pendingSpaceGapMm = 0;
     }
 
-    const stepMm = Math.max(rawAdvanceMm * 0.12, rawAdvanceMm + lineSpec.letterSpacingMm);
+    const effectiveBridgeGapMm =
+      lineSpec.joinMode === 'bridge' &&
+      typeof lineSpec.bridge.lengthMm === 'number' &&
+      Number.isFinite(lineSpec.bridge.lengthMm) &&
+      lineSpec.bridge.lengthMm > 0
+        ? lineSpec.bridge.lengthMm
+        : lineSpec.letterSpacingMm;
+
+    const stepMm = Math.max(rawAdvanceMm * 0.12, rawAdvanceMm + effectiveBridgeGapMm);
     cursorX += stepMm;
     prevGlyph = glyph;
   }
@@ -303,10 +351,119 @@ export function buildTextLineItems(
   let minLeft = Infinity;
   let maxRight = -Infinity;
   let minTop = Infinity;
+  let maxBottom = -Infinity;
   for (const rec of placedGlyphs) {
     if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
     if (rec.item.bounds.right > maxRight) maxRight = rec.item.bounds.right;
     if (rec.item.bounds.top < minTop) minTop = rec.item.bounds.top;
+    if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
+  }
+
+  const targetWidthMm =
+    typeof lineSpec.targetWidthCm === 'number' &&
+    Number.isFinite(lineSpec.targetWidthCm) &&
+    lineSpec.targetWidthCm > 0
+      ? lineSpec.targetWidthCm * 10
+      : null;
+  const targetHeightMm = Math.max(10, lineSpec.letterHeightCm * 10);
+
+  const customBridgeLengthMm =
+    lineSpec.joinMode === 'bridge' &&
+    typeof lineSpec.bridge.lengthMm === 'number' &&
+    Number.isFinite(lineSpec.bridge.lengthMm) &&
+    lineSpec.bridge.lengthMm > 0
+      ? Math.max(0.5, lineSpec.bridge.lengthMm)
+      : null;
+
+  if (customBridgeLengthMm !== null) {
+    const rawH = Math.max(0.1, maxBottom - minTop);
+    const scaleY = targetWidthMm !== null ? targetHeightMm / rawH : 1;
+
+    let internalBridgeCount = 0;
+    let sumGlyphWidths = 0;
+    let sumWordSpaces = 0;
+
+    for (let i = 0; i < placedGlyphs.length; i++) {
+      const rec = placedGlyphs[i]!;
+      sumGlyphWidths += rec.item.bounds.width;
+      if (i > 0) {
+        if (rec.wordIndex === placedGlyphs[i - 1]!.wordIndex) {
+          internalBridgeCount++;
+        } else {
+          const fallbackSpace = Math.max(targetHeightMm * 0.35, customBridgeLengthMm * 1.5);
+          sumWordSpaces += rec.spaceGapBeforeMm > 0 ? rec.spaceGapBeforeMm : fallbackSpace;
+        }
+      }
+    }
+
+    let effectiveBridgeLenMm = customBridgeLengthMm;
+    let letterScaleX = 1;
+
+    if (targetWidthMm !== null) {
+      const maxBridgeBudget = targetWidthMm * 0.8;
+      const requestedBridgeTotal = internalBridgeCount * effectiveBridgeLenMm;
+      if (internalBridgeCount > 0 && requestedBridgeTotal > maxBridgeBudget) {
+        effectiveBridgeLenMm = maxBridgeBudget / internalBridgeCount;
+      }
+      const remainingForLetters = targetWidthMm - internalBridgeCount * effectiveBridgeLenMm;
+      letterScaleX = remainingForLetters / Math.max(0.1, sumGlyphWidths + sumWordSpaces);
+    }
+
+    let xCursor = 0;
+    minLeft = Infinity;
+    maxRight = -Infinity;
+    minTop = Infinity;
+    maxBottom = -Infinity;
+
+    for (let i = 0; i < placedGlyphs.length; i++) {
+      const rec = placedGlyphs[i]!;
+      if (letterScaleX !== 1 || scaleY !== 1) {
+        rec.item.scale(letterScaleX, scaleY, new scope.Point(rec.item.bounds.left, 0));
+      }
+
+      if (i > 0) {
+        if (rec.wordIndex === placedGlyphs[i - 1]!.wordIndex) {
+          xCursor += effectiveBridgeLenMm;
+        } else {
+          const fallbackSpace = Math.max(targetHeightMm * 0.35, effectiveBridgeLenMm * 1.5);
+          const rawSpace = rec.spaceGapBeforeMm > 0 ? rec.spaceGapBeforeMm : fallbackSpace;
+          xCursor += rawSpace * letterScaleX;
+        }
+      }
+
+      const dx = xCursor - rec.item.bounds.left;
+      rec.item.translate(new scope.Point(dx, 0));
+      xCursor = rec.item.bounds.right;
+
+      rec.centerX = rec.item.bounds.center.x;
+      rec.arcAnchor = new scope.Point(rec.centerX, 0);
+      if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
+      if (rec.item.bounds.right > maxRight) maxRight = rec.item.bounds.right;
+      if (rec.item.bounds.top < minTop) minTop = rec.item.bounds.top;
+      if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
+    }
+  } else if (targetWidthMm !== null && lineSpec.joinMode !== 'weld') {
+    // Untuk mode Normal & Bridge otomatis, skalakan glyph sebelum bridge agar tebal bridge tetap presisi (mis. 4 mm).
+    const rawW = Math.max(0.1, maxRight - minLeft);
+    const rawH = Math.max(0.1, maxBottom - minTop);
+    const scaleX = targetWidthMm / rawW;
+    const scaleY = targetHeightMm / rawH;
+    const originScale = new scope.Point(minLeft, 0);
+
+    minLeft = Infinity;
+    maxRight = -Infinity;
+    minTop = Infinity;
+    maxBottom = -Infinity;
+
+    for (const rec of placedGlyphs) {
+      rec.item.scale(scaleX, scaleY, originScale);
+      rec.centerX = rec.item.bounds.center.x;
+      rec.arcAnchor = new scope.Point(rec.centerX, 0);
+      if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
+      if (rec.item.bounds.right > maxRight) maxRight = rec.item.bounds.right;
+      if (rec.item.bounds.top < minTop) minTop = rec.item.bounds.top;
+      if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
+    }
   }
 
   const lineSpanMm = Math.max(0.1, maxRight - minLeft);
@@ -364,42 +521,74 @@ export function buildTextLineItems(
     }
   }
 
-  const finalEntries: Array<{ wordIndex: number; item: paper.PathItem }> = [];
+  const finalEntries: Array<{
+    wordIndex: number;
+    item: paper.PathItem;
+    averageTangentDeg: number;
+  }> = [];
 
   for (const [wIdx, wordGlyphs] of wordsMap.entries()) {
+    const avgWordTangentDeg =
+      wordGlyphs.reduce((sum, rec) => sum + rec.tangentAngleDeg, 0) / wordGlyphs.length;
+
     if (lineSpec.joinMode === 'normal') {
       for (const rec of wordGlyphs) {
-        finalEntries.push({ wordIndex: wIdx, item: rec.item });
+        finalEntries.push({
+          wordIndex: wIdx,
+          item: rec.item,
+          averageTangentDeg: rec.tangentAngleDeg,
+        });
       }
       continue;
     }
 
     if (lineSpec.joinMode === 'weld') {
-      let welded = wordGlyphs[0]!.item;
-      for (let i = 1; i < wordGlyphs.length; i++) {
-        welded = welded.unite(wordGlyphs[i]!.item, { insert: false });
-      }
-      finalEntries.push({ wordIndex: wIdx, item: welded });
+      const welded = uniteItemsBalanced(wordGlyphs.map((rec) => rec.item));
+      finalEntries.push({
+        wordIndex: wIdx,
+        item: welded,
+        averageTangentDeg: avgWordTangentDeg,
+      });
       continue;
     }
 
-    // Mode 'bridge' (Auto-Bridge A-k-u): buat balok penghubung per pasangan huruf bersebelahan dalam satu kata, lalu Boolean Union.
-    let bridgedWord = wordGlyphs[0]!.item;
+    // Mode 'bridge' (Auto-Bridge A-k-u): buat balok penghubung per pasangan huruf bersebelahan dalam satu kata, lalu Boolean Union berimbang.
+    const wordParts: paper.PathItem[] = [wordGlyphs[0]!.item];
     for (let i = 0; i < wordGlyphs.length - 1; i++) {
       const leftRec = wordGlyphs[i]!;
       const rightRec = wordGlyphs[i + 1]!;
       const bridgeRect = createBridgeBetweenPair(scope, leftRec, rightRec, lineSpec.bridge);
       if (bridgeRect) {
-        bridgedWord = bridgedWord.unite(bridgeRect, { insert: false });
+        wordParts.push(bridgeRect);
       }
-      bridgedWord = bridgedWord.unite(rightRec.item, { insert: false });
+      wordParts.push(rightRec.item);
     }
-    finalEntries.push({ wordIndex: wIdx, item: bridgedWord });
+    const bridgedWord = uniteItemsBalanced(wordParts);
+    finalEntries.push({
+      wordIndex: wIdx,
+      item: bridgedWord,
+      averageTangentDeg: avgWordTangentDeg,
+    });
   }
 
   let combinedBounds: paper.Rectangle | null = null;
   for (const entry of finalEntries) {
     combinedBounds = combinedBounds ? combinedBounds.unite(entry.item.bounds) : entry.item.bounds;
+  }
+
+  // Pada mode Weld Script, penskalaan targetWidthCm diterapkan sesudah Boolean Union agar sambungan ekor huruf tidak terputus.
+  if (targetWidthMm !== null && lineSpec.joinMode === 'weld' && combinedBounds) {
+    const rawW = Math.max(0.1, combinedBounds.width);
+    const rawH = Math.max(0.1, combinedBounds.height);
+    const scaleX = targetWidthMm / rawW;
+    const scaleY = Math.abs(clampedArcDeg) < 0.05 ? targetHeightMm / rawH : scaleX;
+    const pivot = combinedBounds.topLeft;
+
+    combinedBounds = null;
+    for (const entry of finalEntries) {
+      entry.item.scale(scaleX, scaleY, pivot);
+      combinedBounds = combinedBounds ? combinedBounds.unite(entry.item.bounds) : entry.item.bounds;
+    }
   }
 
   if (combinedBounds) {
@@ -423,15 +612,19 @@ export function buildTextLineItems(
 export function serializeLineEntry(
   lineId: string,
   wordIndex: number,
-  item: paper.PathItem
+  item: paper.PathItem,
+  rotated90 = false,
+  sheetIndex = 0
 ): CompiledPathEntry {
   const { outerContours, innerHoles } = countContoursAndHoles(item);
   return {
     lineId,
     wordIndex,
+    sheetIndex,
     pathDataMm: item.pathData,
     boundsMm: toBoundingBoxMm(item.bounds),
     outerContours,
     innerHoles,
+    rotated90,
   };
 }

@@ -5,6 +5,7 @@ export * from './paperScope.js';
 export * from './fontLoader.js';
 export * from './glyphNormalizer.js';
 export * from './lineBuilder.js';
+export * from './nestingPacker.js';
 export * from './boardCompiler.js';
 export * from './svgExporter.js';
 export * from './gcodeExporter.js';

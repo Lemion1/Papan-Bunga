@@ -14,7 +14,7 @@ export const DEFAULT_GCODE_CONFIG: GCodeExporterConfig = {
   flattenToleranceMm: 0.2,
   mode: 'router',
   flipY: true,
-  boardHeightMm: 1000,
+  boardHeightMm: 500,
 };
 
 function fmtCoord(val: number): string {

@@ -54,7 +54,12 @@ export function exportCompiledBoardToSvg(
     const origin = new scope.Point(0, 0);
     const pathElements: string[] = [];
 
+    const targetSheetIndex = options.sheetIndex ?? 0;
+
     for (const entry of compiled.paths) {
+      if (entry.sheetIndex !== targetSheetIndex) {
+        continue;
+      }
       if (!entry.pathDataMm || entry.pathDataMm.trim().length === 0) {
         continue;
       }
@@ -90,6 +95,7 @@ export function exportBoardToSvg(
   const applyAutoAlignOrigin = options.applyAutoAlignOrigin ?? design.autoAlignOrigin;
   const compiled = compileBoardGeometry(design, registry, {
     applyAutoAlignOrigin,
+    applyNesting: options.applyNesting,
   });
 
   return exportCompiledBoardToSvg(compiled, {

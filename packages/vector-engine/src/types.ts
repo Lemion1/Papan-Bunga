@@ -25,6 +25,8 @@ export interface BoundingBoxMm {
 
 export interface BridgeConfig {
   thicknessMm: number;
+  // Panjang jembatan antar huruf (mm). Nilai 0 atau kosong berarti otomatis mengikuti jarak huruf.
+  lengthMm?: number;
   positionMode: BridgeVerticalPosition;
   verticalRatioPercent: number;
   overlapMm: number;
@@ -34,7 +36,10 @@ export interface TextLineSpec {
   id: string;
   text: string;
   fontId: string;
+  // Tinggi kalimat/baris dalam cm (sumbu vertikal).
   letterHeightCm: number;
+  // Lebar total kalimat dalam cm (sumbu horizontal). Bila diisi (> 0), kalimat diskalakan tepat ke lebar x tinggi ini.
+  targetWidthCm?: number;
   heightMetric?: HeightMetricMode;
   letterSpacingMm: number;
   arcAngleDeg: number;
@@ -47,40 +52,66 @@ export interface TextLineSpec {
   alignCenter: boolean;
 }
 
+export interface NestingConfig {
+  enabled: boolean;
+  partGapMm: number;
+  allowRotation: boolean;
+  straightenArcPieces: boolean;
+}
+
+export interface NestingStats {
+  designBoundsMm: BoundingBoxMm | null;
+  nestedBoundsMm: BoundingBoxMm | null;
+  savedAreaPercent: number;
+  savedHeightPercent: number;
+  fitsInSheet: boolean;
+  sheetCount: number;
+  rotatedPiecesCount: number;
+}
+
 export interface BoardDesignSpec {
   widthCm: number;
   heightCm: number;
   autoAlignOrigin: boolean;
   originMarginMm: number;
   dpiMode: DpiMode;
+  nesting?: NestingConfig;
   lines: TextLineSpec[];
 }
 
 export interface CompiledPathEntry {
   lineId: string;
   wordIndex: number;
+  sheetIndex: number;
   pathDataMm: string;
   boundsMm: BoundingBoxMm;
   outerContours: number;
   innerHoles: number;
+  rotated90?: boolean;
 }
 
 export interface CompiledBoardResult {
   boardWidthMm: number;
   boardHeightMm: number;
+  sheetCount: number;
   contentBoundsMm: BoundingBoxMm | null;
   autoAligned: boolean;
+  nested: boolean;
+  nestingStats: NestingStats | null;
   appliedOffsetMm: { dx: number; dy: number };
   paths: CompiledPathEntry[];
 }
 
 export interface CompileBoardOptions {
   applyAutoAlignOrigin?: boolean;
+  applyNesting?: boolean;
 }
 
 export interface SvgExportOptions {
   dpiMode?: DpiMode;
+  sheetIndex?: number;
   applyAutoAlignOrigin?: boolean;
+  applyNesting?: boolean;
   strokeColor?: string;
   strokeWidthMm?: number;
   precision?: number;
@@ -150,6 +181,7 @@ export interface JobDto {
   marginMm: number;
   autoAlignOrigin: boolean;
   dpiMode: DpiMode;
+  sheetCount: number;
   status: JobStatus;
   cutAt: string | null;
   createdAt: string;
@@ -175,5 +207,16 @@ export interface UpdateJobRequest {
   templateKey?: TemplateKey;
   status?: JobStatus;
   design?: BoardDesignSpec;
+}
+
+export interface AppUpdateInfoDto {
+  latestVersion: string;
+  latestVersionCode: number;
+  releaseNotes: string;
+  apkAvailable: boolean;
+  apkFilename: string | null;
+  apkSizeBytes: number | null;
+  apkUpdatedAt: string | null;
+  downloadApkUrl: string | null;
 }
 

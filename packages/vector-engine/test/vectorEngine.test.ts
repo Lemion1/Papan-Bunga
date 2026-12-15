@@ -19,6 +19,7 @@ function makeLine(overrides: Partial<TextLineSpec>): TextLineSpec {
     text: overrides.text ?? 'H',
     fontId: overrides.fontId ?? FONT_ID,
     letterHeightCm: overrides.letterHeightCm ?? 10,
+    targetWidthCm: overrides.targetWidthCm,
     letterSpacingMm: overrides.letterSpacingMm ?? 4,
     arcAngleDeg: overrides.arcAngleDeg ?? 0,
     joinMode: overrides.joinMode ?? 'normal',
@@ -371,5 +372,224 @@ describe('@styro/vector-engine core rules', () => {
       flattenToleranceMm: 0.2,
     });
     expect(hotwireTap).not.toContain(' Z');
+  });
+
+  it('menata ulang potongan hemat sterofoam (2D Auto-Nesting) tanpa tumpang tindih dan menjaga lubang huruf', () => {
+    const multiLineBoard = makeBoard(
+      [
+        makeLine({
+          id: 'l1',
+          text: 'TURUT TURUT',
+          arcAngleDeg: 45,
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          yMm: 40,
+        }),
+        makeLine({
+          id: 'l2',
+          text: 'ABOB8',
+          joinMode: 'normal',
+          letterHeightCm: 11,
+          yMm: 360,
+        }),
+        makeLine({
+          id: 'l3',
+          text: 'Aku HO',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          yMm: 680,
+        }),
+      ],
+      {
+        widthCm: 200,
+        heightCm: 100,
+        originMarginMm: 10,
+        nesting: {
+          enabled: true,
+          partGapMm: 6,
+          allowRotation: true,
+          straightenArcPieces: true,
+        },
+      }
+    );
+
+    const designLayout = compileBoardGeometry(multiLineBoard, registry, {
+      applyNesting: false,
+      applyAutoAlignOrigin: false,
+    });
+    const nestedLayout = compileBoardGeometry(multiLineBoard, registry, {
+      applyNesting: true,
+    });
+
+    expect(nestedLayout.nested).toBe(true);
+    expect(nestedLayout.paths).toHaveLength(designLayout.paths.length);
+    expect(nestedLayout.nestingStats).not.toBeNull();
+    expect(nestedLayout.nestingStats!.fitsInSheet).toBe(true);
+
+    // Tinggi pemakaian lembaran sterofoam harus jauh lebih hemat dibanding tata letak desain papan.
+    expect(nestedLayout.contentBoundsMm!.height).toBeLessThan(
+      designLayout.contentBoundsMm!.height * 0.55
+    );
+    expect(nestedLayout.nestingStats!.savedHeightPercent).toBeGreaterThanOrEqual(45);
+
+    // Total lubang dalam huruf wajib tetap utuh 100% setelah penataan dan rotasi.
+    const totalDesignHoles = designLayout.paths.reduce((acc, p) => acc + p.innerHoles, 0);
+    const totalNestedHoles = nestedLayout.paths.reduce((acc, p) => acc + p.innerHoles, 0);
+    expect(totalNestedHoles).toBe(totalDesignHoles);
+
+    // Tidak boleh ada dua potongan yang bersinggungan atau lebih dekat dari partGapMm (6mm).
+    for (let i = 0; i < nestedLayout.paths.length; i++) {
+      const a = nestedLayout.paths[i]!.boundsMm;
+      expect(a.x).toBeGreaterThanOrEqual(9.9);
+      expect(a.y).toBeGreaterThanOrEqual(9.9);
+      for (let j = i + 1; j < nestedLayout.paths.length; j++) {
+        const b = nestedLayout.paths[j]!.boundsMm;
+        const separatedX = a.x + a.width + 5.8 <= b.x || b.x + b.width + 5.8 <= a.x;
+        const separatedY = a.y + a.height + 5.8 <= b.y || b.y + b.height + 5.8 <= a.y;
+        expect(separatedX || separatedY).toBe(true);
+      }
+    }
+  });
+
+  it('mengukur satu kalimat tepat sesuai targetWidthCm x letterHeightCm (misal 150 cm x 10 cm)', () => {
+    const board = makeBoard([
+      makeLine({
+        id: 'sentence-fit',
+        text: 'ABOB8 TURUT',
+        letterHeightCm: 10,
+        targetWidthCm: 150,
+        joinMode: 'bridge',
+        arcAngleDeg: 0,
+      }),
+    ]);
+
+    const compiled = compileBoardGeometry(board, registry, { applyNesting: false });
+    expect(compiled.paths).toHaveLength(2);
+    expect(compiled.contentBoundsMm).not.toBeNull();
+    expect(compiled.contentBoundsMm!.width).toBeCloseTo(1500, 0);
+    expect(compiled.contentBoundsMm!.height).toBeCloseTo(100, 0);
+
+    // Pastikan seluruh lubang huruf tetap utuh setelah penskalaan lebar x tinggi kalimat (A=1, B=2, O=1, B=2, 8=2, R=1 -> total 9).
+    const totalHoles = compiled.paths.reduce((acc, p) => acc + p.innerHoles, 0);
+    expect(totalHoles).toBe(9);
+  });
+
+  it('mengatur panjang bridge (bridge.lengthMm) secara presisi pada mode Auto-Bridge', () => {
+    const shortBridge = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          text: 'AB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          bridge: {
+            thicknessMm: 4,
+            lengthMm: 4,
+            positionMode: 'bottom',
+            verticalRatioPercent: 10,
+            overlapMm: 1.2,
+          },
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    const longBridge = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          text: 'AB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          bridge: {
+            thicknessMm: 4,
+            lengthMm: 20,
+            positionMode: 'bottom',
+            verticalRatioPercent: 10,
+            overlapMm: 1.2,
+          },
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    expect(shortBridge.paths).toHaveLength(1);
+    expect(longBridge.paths).toHaveLength(1);
+    expect(longBridge.paths[0]!.outerContours).toBe(1);
+    expect(longBridge.paths[0]!.innerHoles).toBe(3);
+    // Penambahan panjang bridge dari 4 mm ke 20 mm harus memperlebar kata AB sebesar ~16 mm.
+    expect(longBridge.contentBoundsMm!.width - shortBridge.contentBoundsMm!.width).toBeCloseTo(
+      16,
+      0
+    );
+  });
+
+  it('otomatis memecah ke Lembar 2 saat teks melebihi tinggi 100 x 50 cm agar tidak terpotong di tepi bawah', () => {
+    const overflowBoard = makeBoard(
+      [
+        makeLine({
+          id: 'b1',
+          text: 'NEUTRONIC SOLUTIONS',
+          joinMode: 'bridge',
+          letterHeightCm: 14,
+          targetWidthCm: 90,
+        }),
+        makeLine({
+          id: 'b2',
+          text: 'SELAMAT SUKSES',
+          joinMode: 'bridge',
+          letterHeightCm: 14,
+          targetWidthCm: 90,
+        }),
+        makeLine({
+          id: 'b3',
+          text: 'HUT BANK MANDIRI 1041',
+          joinMode: 'bridge',
+          letterHeightCm: 14,
+          targetWidthCm: 90,
+        }),
+        makeLine({
+          id: 'b4',
+          text: 'TUMBUH BERKELANJUTAN',
+          joinMode: 'bridge',
+          letterHeightCm: 14,
+          targetWidthCm: 90,
+        }),
+      ],
+      {
+        widthCm: 100,
+        heightCm: 50,
+        originMarginMm: 10,
+        nesting: {
+          enabled: true,
+          partGapMm: 6,
+          allowRotation: true,
+          straightenArcPieces: true,
+        },
+      }
+    );
+
+    const compiled = compileBoardGeometry(overflowBoard, registry, { applyNesting: true });
+    expect(compiled.sheetCount).toBeGreaterThanOrEqual(2);
+    expect(compiled.nestingStats!.fitsInSheet).toBe(true);
+
+    // Setiap potongan di semua lembar wajib berada utuh di dalam batas 1000 x 500 mm (margin 10 mm).
+    for (const p of compiled.paths) {
+      expect(p.boundsMm.x).toBeGreaterThanOrEqual(9.5);
+      expect(p.boundsMm.y).toBeGreaterThanOrEqual(9.5);
+      expect(p.boundsMm.x + p.boundsMm.width).toBeLessThanOrEqual(990.5);
+      expect(p.boundsMm.y + p.boundsMm.height).toBeLessThanOrEqual(490.5);
+    }
+
+    const svgSheet1 = exportBoardToSvg(overflowBoard, registry, {
+      sheetIndex: 0,
+      applyNesting: true,
+    });
+    const svgSheet2 = exportBoardToSvg(overflowBoard, registry, {
+      sheetIndex: 1,
+      applyNesting: true,
+    });
+    expect(svgSheet1).toContain('<path d="');
+    expect(svgSheet2).toContain('<path d="');
   });
 });
