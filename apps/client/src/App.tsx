@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
-import type { AppUpdateInfoDto, BoardDesignSpec, TextLineSpec } from '@styro/vector-engine';
+import type { AppUpdateInfoDto, BoardDesignSpec, JobDto, TextLineSpec } from '@styro/vector-engine';
 import {
   applyAppUpdate,
   fetchAppUpdateInfo,
@@ -11,7 +11,7 @@ import { FontManagerView } from './components/FontManagerView';
 import { LineControlPanel } from './components/LineControlPanel';
 import { LiveVectorPreview } from './components/LiveVectorPreview';
 import { PcStationView } from './components/PcStationView';
-import { SubmitJobPanel } from './components/SubmitJobPanel';
+import { SubmitJobPanel, type EditingJobMeta } from './components/SubmitJobPanel';
 import { SystemHealthView } from './components/SystemHealthView';
 import { createDefaultLine, createEmptyBoardDesign } from './data/boardTemplates';
 import { useWorkshopFonts } from './hooks/useWorkshopFonts';
@@ -60,6 +60,7 @@ export function App() {
     createEmptyBoardDesign([], 100, 50)
   );
   const [selectedLineId, setSelectedLineId] = useState<string | null>('baris-1');
+  const [editingJob, setEditingJob] = useState<EditingJobMeta | null>(null);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfoDto | null>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState<boolean>(false);
 
@@ -138,6 +139,44 @@ export function App() {
       };
     });
   }, [fonts]);
+
+  const handleStartEditJob = useCallback(
+    (job: JobDto) => {
+      const clonedLines = job.design.lines.map((line) => ({
+        ...line,
+        bridge: { ...line.bridge },
+      }));
+      const clonedDesign: BoardDesignSpec = {
+        ...job.design,
+        nesting: job.design.nesting ? { ...job.design.nesting } : undefined,
+        lines: clonedLines,
+      };
+      setDesign(clonedDesign);
+      setSelectedLineId(clonedLines[0]?.id ?? null);
+      setEditingJob({
+        id: job.id,
+        customerName: job.customerName,
+        eventDate: job.eventDate,
+        templateKey: job.templateKey,
+      });
+      navigateTo('editor');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [navigateTo]
+  );
+
+  const handleCancelEditJob = useCallback(() => {
+    setEditingJob(null);
+    const fresh = createEmptyBoardDesign(fonts, design.widthCm, design.heightCm);
+    setDesign({
+      ...fresh,
+      dpiMode: design.dpiMode,
+      autoAlignOrigin: design.autoAlignOrigin,
+      originMarginMm: design.originMarginMm,
+      nesting: design.nesting ? { ...design.nesting } : fresh.nesting,
+    });
+    setSelectedLineId(fresh.lines[0]?.id ?? null);
+  }, [fonts, design.widthCm, design.heightCm, design.dpiMode, design.autoAlignOrigin, design.originMarginMm, design.nesting]);
 
   const handleResetCanvas = () => {
     const nextDesign = createEmptyBoardDesign(fonts, design.widthCm, design.heightCm);
@@ -371,6 +410,44 @@ export function App() {
 
         {activeRoute === 'editor' && (
           <div className="space-y-4">
+            {editingJob && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                style={{
+                  backgroundColor: 'var(--status-warn-bg)',
+                  color: 'var(--status-warn-text)',
+                  borderColor: 'var(--status-warn-border)',
+                }}
+              >
+                <div>
+                  <p className="font-bold">
+                    Mode Edit Antrean PC: {editingJob.customerName} ({editingJob.eventDate})
+                  </p>
+                  <p className="text-xs mt-0.5">
+                    Ubah teks, ukuran, atau susunan lalu tekan <strong>Simpan Perubahan ke Antrean PC</strong> di bawah.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('pc-station')}
+                    className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Kembali ke Stasiun PC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelEditJob}
+                    className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Batal Edit
+                  </button>
+                </div>
+              </div>
+            )}
+
             {fontsStatus === 'error' && (
               <div
                 role="alert"
@@ -441,7 +518,17 @@ export function App() {
 
                 <SubmitJobPanel
                   design={design}
-                  templateKey="custom"
+                  templateKey={editingJob?.templateKey ?? 'custom'}
+                  editingJob={editingJob}
+                  onJobUpdated={(updated) => {
+                    setEditingJob({
+                      id: updated.id,
+                      customerName: updated.customerName,
+                      eventDate: updated.eventDate,
+                      templateKey: updated.templateKey,
+                    });
+                  }}
+                  onCancelEdit={handleCancelEditJob}
                   onOpenPcStation={() => navigateTo('pc-station')}
                 />
               </div>
@@ -450,7 +537,10 @@ export function App() {
         )}
 
         {activeRoute === 'pc-station' && (
-          <PcStationView onNavigateToEditor={() => navigateTo('editor')} />
+          <PcStationView
+            onNavigateToEditor={() => navigateTo('editor')}
+            onEditJob={handleStartEditJob}
+          />
         )}
 
         {activeRoute === 'fonts' && (

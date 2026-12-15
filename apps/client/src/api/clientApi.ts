@@ -9,6 +9,7 @@ import type {
   JobDto,
   JobStatus,
   NestingStats,
+  UpdateJobRequest,
 } from '@styro/vector-engine';
 
 export const CLIENT_APP_VERSION =
@@ -84,6 +85,12 @@ export function resolveApiUrl(relativePath: string): string {
   return `${base}${relativePath}`;
 }
 
+function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set('ngrok-skip-browser-warning', 'true');
+  return fetch(url, { ...init, headers });
+}
+
 export async function testServerConnection(rawUrl: string): Promise<{
   normalizedUrl: string;
   health: HealthCheckResponse;
@@ -94,7 +101,7 @@ export async function testServerConnection(rawUrl: string): Promise<{
 
   try {
     const target = `${normalizedUrl}/api/health`;
-    const res = await fetch(target, {
+    const res = await apiFetch(target, {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
@@ -124,18 +131,24 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
     throw new Error(`Permintaan gagal (HTTP ${response.status})`);
   }
 
+  if (!isJson) {
+    throw new Error(
+      `Server mengembalikan respons bukan JSON (${contentType || 'tidak dikenal'}). Pastikan URL server benar dan bukan halaman peringatan proxy.`
+    );
+  }
+
   return (await response.json()) as T;
 }
 
 export async function fetchHealth(): Promise<HealthCheckResponse> {
-  const res = await fetch(resolveApiUrl('/api/health'), {
+  const res = await apiFetch(resolveApiUrl('/api/health'), {
     headers: { Accept: 'application/json' },
   });
   return parseJsonOrThrow<HealthCheckResponse>(res);
 }
 
 export async function fetchAppUpdateInfo(): Promise<AppUpdateInfoDto> {
-  const res = await fetch(resolveApiUrl('/api/app/version'), {
+  const res = await apiFetch(resolveApiUrl('/api/app/version'), {
     headers: { Accept: 'application/json' },
     cache: 'no-store',
   });
@@ -183,7 +196,7 @@ export function applyAppUpdate(info: AppUpdateInfoDto): void {
 }
 
 export async function fetchFonts(): Promise<FontDto[]> {
-  const res = await fetch(resolveApiUrl('/api/fonts'), {
+  const res = await apiFetch(resolveApiUrl('/api/fonts'), {
     headers: { Accept: 'application/json' },
   });
   const data = await parseJsonOrThrow<{ fonts: FontDto[] }>(res);
@@ -191,7 +204,7 @@ export async function fetchFonts(): Promise<FontDto[]> {
 }
 
 export async function fetchFontBinary(font: FontDto): Promise<ArrayBuffer> {
-  const res = await fetch(resolveApiUrl(font.url));
+  const res = await apiFetch(resolveApiUrl(font.url));
   if (!res.ok) {
     throw new Error(`Gagal memuat biner font "${font.name}" (HTTP ${res.status})`);
   }
@@ -210,7 +223,7 @@ export async function uploadFontFile(params: {
   }
   form.append('category', params.category);
 
-  const res = await fetch(resolveApiUrl('/api/fonts'), {
+  const res = await apiFetch(resolveApiUrl('/api/fonts'), {
     method: 'POST',
     body: form,
   });
@@ -219,7 +232,7 @@ export async function uploadFontFile(params: {
 }
 
 export async function deleteCustomFont(fontId: string): Promise<void> {
-  const res = await fetch(resolveApiUrl(`/api/fonts/${encodeURIComponent(fontId)}`), {
+  const res = await apiFetch(resolveApiUrl(`/api/fonts/${encodeURIComponent(fontId)}`), {
     method: 'DELETE',
   });
   await parseJsonOrThrow<{ deletedId: string }>(res);
@@ -238,7 +251,7 @@ export interface CreateJobResponse {
 }
 
 export async function createProductionJob(payload: CreateJobRequest): Promise<CreateJobResponse> {
-  const res = await fetch(resolveApiUrl('/api/jobs'), {
+  const res = await apiFetch(resolveApiUrl('/api/jobs'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -251,15 +264,31 @@ export async function createProductionJob(payload: CreateJobRequest): Promise<Cr
 
 export async function fetchJobs(status?: JobStatus): Promise<JobDto[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : '';
-  const res = await fetch(resolveApiUrl(`/api/jobs${query}`), {
+  const res = await apiFetch(resolveApiUrl(`/api/jobs${query}`), {
     headers: { Accept: 'application/json' },
   });
   const data = await parseJsonOrThrow<{ jobs: JobDto[] }>(res);
   return data.jobs;
 }
 
+export async function updateProductionJob(
+  jobId: string,
+  payload: UpdateJobRequest
+): Promise<JobDto> {
+  const res = await apiFetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}`), {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonOrThrow<{ job: JobDto }>(res);
+  return data.job;
+}
+
 export async function updateJobStatus(jobId: string, status: JobStatus): Promise<JobDto> {
-  const res = await fetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/status`), {
+  const res = await apiFetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/status`), {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -272,7 +301,7 @@ export async function updateJobStatus(jobId: string, status: JobStatus): Promise
 }
 
 export async function deleteProductionJob(jobId: string): Promise<void> {
-  const res = await fetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}`), {
+  const res = await apiFetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}`), {
     method: 'DELETE',
   });
   await parseJsonOrThrow<{ deletedId: string }>(res);
@@ -289,7 +318,7 @@ export async function generateJobTap(
   config: Partial<GCodeExporterConfig>,
   sheetNumber = 1
 ): Promise<GeneratedTapResponse> {
-  const res = await fetch(
+  const res = await apiFetch(
     resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/tap?sheet=${sheetNumber}`),
     {
       method: 'POST',
@@ -303,9 +332,14 @@ export async function generateJobTap(
   return parseJsonOrThrow<GeneratedTapResponse>(res);
 }
 
-export function getJobThumbnailUrl(jobId: string, sheetNumber = 1): string {
+export function getJobThumbnailUrl(
+  jobId: string,
+  sheetNumber = 1,
+  cacheKey?: string
+): string {
+  const vParam = cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : '';
   return resolveApiUrl(
-    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}`
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}${vParam}`
   );
 }
 

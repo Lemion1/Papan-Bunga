@@ -1,14 +1,25 @@
-import { useState, type FormEvent } from 'react';
-import type { BoardDesignSpec, TemplateKey } from '@styro/vector-engine';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { BoardDesignSpec, JobDto, TemplateKey } from '@styro/vector-engine';
 import {
   createProductionJob,
   resolveApiUrl,
+  updateProductionJob,
   type CreateJobResponse,
 } from '../api/clientApi';
+
+export interface EditingJobMeta {
+  id: string;
+  customerName: string;
+  eventDate: string;
+  templateKey: TemplateKey;
+}
 
 interface SubmitJobPanelProps {
   design: BoardDesignSpec;
   templateKey: TemplateKey;
+  editingJob: EditingJobMeta | null;
+  onJobUpdated: (job: JobDto) => void;
+  onCancelEdit: () => void;
   onOpenPcStation: () => void;
 }
 
@@ -23,18 +34,74 @@ function getTodayIsoDate(): string {
 export function SubmitJobPanel({
   design,
   templateKey,
+  editingJob,
+  onJobUpdated,
+  onCancelEdit,
   onOpenPcStation,
 }: SubmitJobPanelProps) {
-  const [customerName, setCustomerName] = useState<string>('');
-  const [eventDate, setEventDate] = useState<string>(getTodayIsoDate);
+  const [customerName, setCustomerName] = useState<string>(editingJob?.customerName ?? '');
+  const [eventDate, setEventDate] = useState<string>(editingJob?.eventDate ?? getTodayIsoDate);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CreateJobResponse | null>(null);
+  const [lastUpdatedJob, setLastUpdatedJob] = useState<JobDto | null>(null);
+
+  useEffect(() => {
+    setErrorMessage(null);
+    setLastResult(null);
+    setLastUpdatedJob(null);
+    if (editingJob) {
+      setCustomerName(editingJob.customerName);
+      setEventDate(editingJob.eventDate);
+    } else {
+      setCustomerName('');
+      setEventDate(getTodayIsoDate());
+    }
+  }, [editingJob?.id]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMessage(null);
 
+    if (!customerName.trim()) {
+      setErrorMessage('Isi Nama Pemesan atau Label Papan terlebih dahulu.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (editingJob) {
+        const updated = await updateProductionJob(editingJob.id, {
+          customerName: customerName.trim(),
+          eventDate,
+          templateKey: editingJob.templateKey,
+          design,
+        });
+        setLastUpdatedJob(updated);
+        setLastResult(null);
+        onJobUpdated(updated);
+      } else {
+        const response = await createProductionJob({
+          customerName: customerName.trim(),
+          eventDate,
+          templateKey,
+          design,
+        });
+        setLastResult(response);
+        setLastUpdatedJob(null);
+        setCustomerName('');
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal mengirim pekerjaan ke server PC.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveAsNew = async () => {
+    setErrorMessage(null);
     if (!customerName.trim()) {
       setErrorMessage('Isi Nama Pemesan atau Label Papan terlebih dahulu.');
       return;
@@ -49,10 +116,10 @@ export function SubmitJobPanel({
         design,
       });
       setLastResult(response);
-      setCustomerName('');
+      setLastUpdatedJob(null);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal mengirim pekerjaan ke server PC.'
+        err instanceof Error ? err.message : 'Gagal menyimpan sebagai antrean baru.'
       );
     } finally {
       setSubmitting(false);
@@ -67,11 +134,14 @@ export function SubmitJobPanel({
     >
       <div>
         <h2 id="heading-kirim-pc" className="text-base font-bold">
-          Simpan &amp; Kirim ke Antrean PC Produksi
+          {editingJob
+            ? `Simpan Perubahan Desain: ${editingJob.customerName}`
+            : 'Simpan & Kirim ke Antrean PC Produksi'}
         </h2>
         <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-          Server akan menyimpan file .svg murni skala 1:1 (90 DPI dan 96 DPI) siap dibuka di
-          Inkscape PC bengkel.
+          {editingJob
+            ? 'Perubahan akan langsung memperbarui file .svg (90 DPI & 96 DPI) pada antrean PC yang sama.'
+            : 'Server akan menyimpan file .svg murni skala 1:1 (90 DPI dan 96 DPI) siap dibuka di Inkscape PC bengkel.'}
         </p>
       </div>
 
@@ -127,9 +197,80 @@ export function SubmitJobPanel({
           disabled={submitting}
           className="btn-primary w-full px-5 py-3 text-base font-bold"
         >
-          {submitting ? 'Membuat SVG & Mengirim ke PC...' : 'Generate & Kirim ke PC'}
+          {submitting
+            ? editingJob
+              ? 'Menyimpan Perubahan ke PC...'
+              : 'Membuat SVG & Mengirim ke PC...'
+            : editingJob
+              ? 'Simpan Perubahan ke Antrean PC'
+              : 'Generate & Kirim ke PC'}
         </button>
+
+        {editingJob && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleSaveAsNew()}
+              className="btn-secondary px-3 py-2 text-xs sm:text-sm font-semibold"
+            >
+              Simpan Sebagai Antrean Baru
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onCancelEdit}
+              className="btn-secondary px-3 py-2 text-xs sm:text-sm font-semibold"
+            >
+              Selesai / Buat Desain Baru
+            </button>
+          </div>
+        )}
       </form>
+
+      {lastUpdatedJob && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border p-3.5 space-y-2.5 text-sm"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            color: 'var(--status-ok-text)',
+            borderColor: 'var(--status-ok-border)',
+          }}
+        >
+          <p className="font-bold">
+            Perubahan Tersimpan: {lastUpdatedJob.customerName} ({lastUpdatedJob.eventDate})
+          </p>
+          <p className="text-xs">
+            Lembaran {lastUpdatedJob.boardWidthCm} x {lastUpdatedJob.boardHeightCm} cm |{' '}
+            {lastUpdatedJob.sheetCount} lembar diperbarui otomatis.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <a
+              href={resolveApiUrl(lastUpdatedJob.downloadSvg90Url)}
+              download
+              className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
+            >
+              Unduh .svg (90 DPI)
+            </a>
+            <a
+              href={resolveApiUrl(lastUpdatedJob.downloadSvg96Url)}
+              download
+              className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
+            >
+              Unduh .svg (96 DPI)
+            </a>
+            <button
+              type="button"
+              onClick={onOpenPcStation}
+              className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+            >
+              Lihat Antrean PC
+            </button>
+          </div>
+        </div>
+      )}
 
       {lastResult && (
         <div

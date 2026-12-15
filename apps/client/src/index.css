@@ -192,8 +192,15 @@
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.segment-btn:hover:not(:disabled) {
+.segment-btn:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']) {
   background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.segment-btn:active:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']) {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  transform: translateY(1px);
 }
 
 .segment-btn[aria-pressed='true'],
@@ -202,6 +209,21 @@
   color: var(--accent-text);
   border-color: var(--accent-bg);
   font-weight: 700;
+}
+
+.segment-btn[aria-pressed='true']:hover:not(:disabled),
+.segment-btn[aria-selected='true']:hover:not(:disabled) {
+  background-color: var(--accent-bg-hover);
+  color: var(--accent-text);
+  border-color: var(--accent-bg-hover);
+}
+
+.segment-btn[aria-pressed='true']:active:not(:disabled),
+.segment-btn[aria-selected='true']:active:not(:disabled) {
+  background-color: var(--accent-bg-active);
+  color: var(--accent-text);
+  border-color: var(--accent-bg-active);
+  transform: translateY(1px);
 }
 
 input[type='range'].studio-slider {

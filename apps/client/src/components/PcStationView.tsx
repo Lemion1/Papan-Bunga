@@ -20,6 +20,7 @@ type FilterTab = 'all' | 'ready' | 'cut';
 
 interface PcStationViewProps {
   onNavigateToEditor: () => void;
+  onEditJob: (job: JobDto) => void;
 }
 
 interface PreviewModalState {
@@ -42,7 +43,7 @@ function formatDateTimeId(isoString: string | null): string {
   });
 }
 
-export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
+export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewProps) {
   const [jobs, setJobs] = useState<JobDto[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -436,7 +437,7 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
                   }}
                 >
                   <img
-                    src={getJobThumbnailUrl(job.id, activeSheet)}
+                    src={getJobThumbnailUrl(job.id, activeSheet, job.updatedAt)}
                     width={400}
                     height={200}
                     alt={`Pratinjau vektor garis potong papan ${job.customerName} lembar ${activeSheet}`}
@@ -486,14 +487,24 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
                   className="pt-3 border-t flex flex-wrap items-center justify-between gap-2"
                   style={{ borderColor: 'var(--border-panel)' }}
                 >
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handleToggleStatus(job)}
-                    className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
-                  >
-                    {isReady ? 'Tandai Sudah Dipotong' : 'Kembalikan ke Siap Potong'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => onEditJob(job)}
+                      className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                    >
+                      Edit Desain
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleToggleStatus(job)}
+                      className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                    >
+                      {isReady ? 'Tandai Sudah Dipotong' : 'Kembalikan ke Siap Potong'}
+                    </button>
+                  </div>
 
                   <div className="flex items-center gap-2">
                     {!isConfirmingDelete ? (
