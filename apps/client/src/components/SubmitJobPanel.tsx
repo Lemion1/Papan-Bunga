@@ -1,0 +1,167 @@
+import { useState, type FormEvent } from 'react';
+import type { BoardDesignSpec, TemplateKey } from '@styro/vector-engine';
+import {
+  createProductionJob,
+  resolveApiUrl,
+  type CreateJobResponse,
+} from '../api/clientApi';
+
+interface SubmitJobPanelProps {
+  design: BoardDesignSpec;
+  templateKey: TemplateKey;
+}
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function SubmitJobPanel({ design, templateKey }: SubmitJobPanelProps) {
+  const [customerName, setCustomerName] = useState<string>('');
+  const [eventDate, setEventDate] = useState<string>(getTodayIsoDate);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<CreateJobResponse | null>(null);
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (!customerName.trim()) {
+      setErrorMessage('Isi Nama Pemesan atau Label Papan terlebih dahulu.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await createProductionJob({
+        customerName: customerName.trim(),
+        eventDate,
+        templateKey,
+        design,
+      });
+      setLastResult(response);
+      setCustomerName('');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal mengirim pekerjaan ke server PC.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section
+      id="kirim-ke-pc"
+      aria-labelledby="heading-kirim-pc"
+      className="surface-card p-4 space-y-4"
+    >
+      <div>
+        <h2 id="heading-kirim-pc" className="text-base font-bold">
+          Simpan &amp; Kirim ke Antrean PC Produksi
+        </h2>
+        <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+          Server akan menyimpan file .svg murni skala 1:1 (90 DPI dan 96 DPI) siap dibuka di
+          Inkscape PC bengkel.
+        </p>
+      </div>
+
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3" noValidate>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label htmlFor="job-customer-name" className="block text-sm font-semibold mb-1">
+              Nama Pemesan / Label Papan
+            </label>
+            <input
+              id="job-customer-name"
+              type="text"
+              required
+              maxLength={160}
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              placeholder="Contoh: Papan Duka Cita Kiriman PT Maju"
+              className="field-input"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="job-event-date" className="block text-sm font-semibold mb-1">
+              Tanggal Acara
+            </label>
+            <input
+              id="job-event-date"
+              type="date"
+              required
+              value={eventDate}
+              onChange={(e) => setEventDate(e.target.value)}
+              className="field-input font-mono"
+            />
+          </div>
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-lg border px-3 py-2.5 text-sm font-medium"
+            style={{
+              backgroundColor: 'var(--status-err-bg)',
+              color: 'var(--status-err-text)',
+              borderColor: 'var(--status-err-border)',
+            }}
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="btn-primary w-full px-5 py-3 text-base font-bold"
+        >
+          {submitting ? 'Membuat SVG & Mengirim ke PC...' : 'Generate & Kirim ke PC'}
+        </button>
+      </form>
+
+      {lastResult && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border p-3.5 space-y-2.5 text-sm"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            color: 'var(--status-ok-text)',
+            borderColor: 'var(--status-ok-border)',
+          }}
+        >
+          <p className="font-bold">
+            Terkirim ke Antrean PC: {lastResult.job.customerName} ({lastResult.job.eventDate})
+          </p>
+          <p className="text-xs">
+            Dimensi {lastResult.job.boardWidthCm} x {lastResult.job.boardHeightCm} cm |{' '}
+            {lastResult.compilationSummary.pathCount} path potong tersimpan.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <a
+              href={resolveApiUrl(lastResult.job.downloadSvg90Url)}
+              download
+              className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
+            >
+              Unduh .svg (90 DPI)
+            </a>
+            <a
+              href={resolveApiUrl(lastResult.job.downloadSvg96Url)}
+              download
+              className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
+            >
+              Unduh .svg (96 DPI)
+            </a>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
