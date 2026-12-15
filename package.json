@@ -14,7 +14,7 @@
     "dev:client": "npm run dev --workspace=@styro/client",
     "build": "npm run build --workspace=@styro/vector-engine && npm run build --workspace=@styro/server && npm run build --workspace=@styro/client",
     "typecheck": "npm run typecheck --workspace=@styro/vector-engine && npm run typecheck --workspace=@styro/server && npm run typecheck --workspace=@styro/client",
-    "test": "npm run test --workspace=@styro/vector-engine"
+    "test": "npm run test --workspace=@styro/vector-engine && npm run test --workspace=@styro/server"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

@@ -124,3 +124,55 @@ export interface HealthCheckResponse {
     };
   };
 }
+
+export interface FontDto {
+  id: string;
+  name: string;
+  family: string;
+  category: FontCategory;
+  filename: string;
+  originalName: string;
+  format: FontFormat;
+  isBuiltin: boolean;
+  fileSize: number;
+  url: string;
+  createdAt: string;
+}
+
+export interface JobDto {
+  id: string;
+  customerName: string;
+  eventDate: string;
+  templateKey: TemplateKey;
+  boardWidthCm: number;
+  boardHeightCm: number;
+  marginMm: number;
+  autoAlignOrigin: boolean;
+  dpiMode: DpiMode;
+  status: JobStatus;
+  cutAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  svg90Url: string;
+  svg96Url: string;
+  downloadSvg90Url: string;
+  downloadSvg96Url: string;
+  downloadTapUrl: string;
+  design: BoardDesignSpec;
+}
+
+export interface CreateJobRequest {
+  customerName: string;
+  eventDate: string;
+  templateKey?: TemplateKey;
+  design: BoardDesignSpec;
+}
+
+export interface UpdateJobRequest {
+  customerName?: string;
+  eventDate?: string;
+  templateKey?: TemplateKey;
+  status?: JobStatus;
+  design?: BoardDesignSpec;
+}
+

@@ -1,0 +1,507 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  BasicTapGCodeExporter,
+  compileBoardGeometry,
+  exportCompiledBoardToSvg,
+  type BoardDesignSpec,
+  type BoundingBoxMm,
+  type CreateJobRequest,
+  type DpiMode,
+  type GCodeExporterConfig,
+  type JobDto,
+  type JobStatus,
+  type TemplateKey,
+  type TextLineSpec,
+  type UpdateJobRequest,
+} from '@styro/vector-engine';
+import type { ServerPathsConfig } from '../config.js';
+import type { SqliteDatabase } from '../db/connection.js';
+import { HttpError } from '../httpError.js';
+import type { FontService } from './fontService.js';
+
+interface JobRow {
+  id: string;
+  customer_name: string;
+  event_date: string;
+  template_key: TemplateKey;
+  board_width_mm: number;
+  board_height_mm: number;
+  margin_mm: number;
+  auto_align_origin: number;
+  dpi_mode: DpiMode;
+  design_json: string;
+  svg_90_path: string | null;
+  svg_96_path: string | null;
+  status: JobStatus;
+  cut_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobCompilationSummary {
+  pathCount: number;
+  contentBoundsMm: BoundingBoxMm | null;
+  autoAligned: boolean;
+}
+
+const VALID_TEMPLATES = new Set<TemplateKey>([
+  'duka_cita',
+  'selamat_sukses',
+  'happy_wedding',
+  'custom',
+]);
+const VALID_DPI_MODES = new Set<DpiMode>(['inkscape_90', 'inkscape_96']);
+const VALID_STATUSES = new Set<JobStatus>(['ready', 'cut']);
+const VALID_JOIN_MODES = new Set(['normal', 'bridge', 'weld']);
+const VALID_BRIDGE_POS = new Set(['bottom', 'middle', 'custom']);
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function slugifyForFilename(input: string): string {
+  const slug = input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return slug || 'papan-bunga';
+}
+
+function mapRowToDto(row: JobRow): JobDto {
+  const design = JSON.parse(row.design_json) as BoardDesignSpec;
+  const svg90File = row.svg_90_path ?? `${row.id}-90dpi.svg`;
+  const svg96File = row.svg_96_path ?? `${row.id}-96dpi.svg`;
+
+  return {
+    id: row.id,
+    customerName: row.customer_name,
+    eventDate: row.event_date,
+    templateKey: row.template_key,
+    boardWidthCm: Number(row.board_width_mm) / 10,
+    boardHeightCm: Number(row.board_height_mm) / 10,
+    marginMm: Number(row.margin_mm),
+    autoAlignOrigin: row.auto_align_origin === 1,
+    dpiMode: row.dpi_mode,
+    status: row.status,
+    cutAt: row.cut_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    svg90Url: `/storage/svgs/${encodeURIComponent(svg90File)}`,
+    svg96Url: `/storage/svgs/${encodeURIComponent(svg96File)}`,
+    downloadSvg90Url: `/api/jobs/${encodeURIComponent(row.id)}/svg?dpi=90&download=1`,
+    downloadSvg96Url: `/api/jobs/${encodeURIComponent(row.id)}/svg?dpi=96&download=1`,
+    downloadTapUrl: `/api/jobs/${encodeURIComponent(row.id)}/tap?download=1`,
+    design,
+  };
+}
+
+export class JobService {
+  private readonly db: SqliteDatabase;
+  private readonly cfg: ServerPathsConfig;
+  private readonly fontService: FontService;
+  private readonly gcodeExporter = new BasicTapGCodeExporter();
+
+  constructor(db: SqliteDatabase, cfg: ServerPathsConfig, fontService: FontService) {
+    this.db = db;
+    this.cfg = cfg;
+    this.fontService = fontService;
+  }
+
+  private normalizeAndValidateDesign(rawDesign: unknown): BoardDesignSpec {
+    if (!rawDesign || typeof rawDesign !== 'object') {
+      throw new HttpError(400, 'Objek "design" wajib disertakan.');
+    }
+
+    const d = rawDesign as Partial<BoardDesignSpec>;
+    const widthCm = Number(d.widthCm);
+    const heightCm = Number(d.heightCm);
+
+    if (!Number.isFinite(widthCm) || widthCm <= 0 || widthCm > 1000) {
+      throw new HttpError(400, 'Lebar papan (widthCm) harus berupa angka antara 1 hingga 1000 cm.');
+    }
+    if (!Number.isFinite(heightCm) || heightCm <= 0 || heightCm > 1000) {
+      throw new HttpError(400, 'Tinggi papan (heightCm) harus berupa angka antara 1 hingga 1000 cm.');
+    }
+
+    const originMarginMm = d.originMarginMm === undefined ? 10 : Number(d.originMarginMm);
+    if (!Number.isFinite(originMarginMm) || originMarginMm < 0 || originMarginMm > 200) {
+      throw new HttpError(400, 'Margin origin harus antara 0 hingga 200 mm.');
+    }
+
+    const dpiMode: DpiMode =
+      d.dpiMode && VALID_DPI_MODES.has(d.dpiMode) ? d.dpiMode : 'inkscape_90';
+    const autoAlignOrigin = d.autoAlignOrigin !== undefined ? Boolean(d.autoAlignOrigin) : true;
+
+    if (!Array.isArray(d.lines) || d.lines.length === 0) {
+      throw new HttpError(400, 'Desain harus memiliki minimal 1 baris teks.');
+    }
+
+    const registry = this.fontService.getRegistry();
+    let nonEmptyLines = 0;
+
+    const normalizedLines: TextLineSpec[] = d.lines.map((rawLine, index) => {
+      if (!rawLine || typeof rawLine !== 'object') {
+        throw new HttpError(400, `Baris teks ke-${index + 1} tidak valid.`);
+      }
+      const text = typeof rawLine.text === 'string' ? rawLine.text : '';
+      const fontId = typeof rawLine.fontId === 'string' ? rawLine.fontId.trim() : '';
+      if (!fontId || !registry.has(fontId)) {
+        throw new HttpError(400, `Font "${fontId || '(kosong)'}" pada baris ke-${index + 1} tidak tersedia di server.`);
+      }
+
+      const letterHeightCm = Number(rawLine.letterHeightCm);
+      if (!Number.isFinite(letterHeightCm) || letterHeightCm <= 0 || letterHeightCm > 200) {
+        throw new HttpError(400, `Tinggi huruf pada baris ke-${index + 1} harus antara 0.5 hingga 200 cm.`);
+      }
+
+      if (text.trim().length > 0) {
+        nonEmptyLines++;
+      }
+
+      const joinMode = VALID_JOIN_MODES.has(rawLine.joinMode) ? rawLine.joinMode : 'normal';
+      const bridgeRaw = rawLine.bridge ?? {
+        thicknessMm: 4,
+        positionMode: 'bottom',
+        verticalRatioPercent: 10,
+        overlapMm: 1.2,
+      };
+      const positionMode = VALID_BRIDGE_POS.has(bridgeRaw.positionMode)
+        ? bridgeRaw.positionMode
+        : 'bottom';
+
+      return {
+        id: typeof rawLine.id === 'string' && rawLine.id.trim() ? rawLine.id.trim() : `line-${index + 1}`,
+        text,
+        fontId,
+        letterHeightCm,
+        heightMetric: rawLine.heightMetric === 'emSize' ? 'emSize' : 'capHeight',
+        letterSpacingMm: Number.isFinite(Number(rawLine.letterSpacingMm))
+          ? Number(rawLine.letterSpacingMm)
+          : 2,
+        arcAngleDeg: Number.isFinite(Number(rawLine.arcAngleDeg))
+          ? Math.max(-90, Math.min(90, Number(rawLine.arcAngleDeg)))
+          : 0,
+        joinMode,
+        bridge: {
+          thicknessMm: Number.isFinite(Number(bridgeRaw.thicknessMm))
+            ? Math.max(0.8, Number(bridgeRaw.thicknessMm))
+            : 4,
+          positionMode,
+          verticalRatioPercent: Number.isFinite(Number(bridgeRaw.verticalRatioPercent))
+            ? Math.max(0, Math.min(100, Number(bridgeRaw.verticalRatioPercent)))
+            : 10,
+          overlapMm: Number.isFinite(Number(bridgeRaw.overlapMm))
+            ? Math.max(0.2, Number(bridgeRaw.overlapMm))
+            : 1.2,
+        },
+        xMm: Number.isFinite(Number(rawLine.xMm)) ? Number(rawLine.xMm) : 0,
+        yMm: Number.isFinite(Number(rawLine.yMm)) ? Number(rawLine.yMm) : 40 + index * 140,
+        alignCenter: rawLine.alignCenter !== undefined ? Boolean(rawLine.alignCenter) : true,
+      };
+    });
+
+    if (nonEmptyLines === 0) {
+      throw new HttpError(400, 'Isi minimal satu baris teks sebelum membuat file vektor.');
+    }
+
+    return {
+      widthCm,
+      heightCm,
+      autoAlignOrigin,
+      originMarginMm,
+      dpiMode,
+      lines: normalizedLines,
+    };
+  }
+
+  private generateAndPersistJobSvgs(
+    jobId: string,
+    design: BoardDesignSpec
+  ): {
+    svg90Filename: string;
+    svg96Filename: string;
+    summary: JobCompilationSummary;
+  } {
+    fs.mkdirSync(this.cfg.svgsDir, { recursive: true });
+
+    const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
+      applyAutoAlignOrigin: design.autoAlignOrigin,
+    });
+
+    const svg90Content = exportCompiledBoardToSvg(compiled, { dpiMode: 'inkscape_90' });
+    const svg96Content = exportCompiledBoardToSvg(compiled, { dpiMode: 'inkscape_96' });
+
+    const svg90Filename = `${jobId}-90dpi.svg`;
+    const svg96Filename = `${jobId}-96dpi.svg`;
+
+    fs.writeFileSync(path.join(this.cfg.svgsDir, svg90Filename), svg90Content, 'utf8');
+    fs.writeFileSync(path.join(this.cfg.svgsDir, svg96Filename), svg96Content, 'utf8');
+
+    return {
+      svg90Filename,
+      svg96Filename,
+      summary: {
+        pathCount: compiled.paths.length,
+        contentBoundsMm: compiled.contentBoundsMm,
+        autoAligned: compiled.autoAligned,
+      },
+    };
+  }
+
+  listJobs(options: { status?: string; limit?: number } = {}): JobDto[] {
+    const limit = Math.max(1, Math.min(200, Number(options.limit) || 50));
+
+    if (options.status && VALID_STATUSES.has(options.status as JobStatus)) {
+      const rows = this.db
+        .prepare<JobRow>(
+          'SELECT * FROM jobs WHERE status = ? ORDER BY created_at DESC, rowid DESC LIMIT ?'
+        )
+        .all(options.status, limit);
+      return rows.map(mapRowToDto);
+    }
+
+    const rows = this.db
+      .prepare<JobRow>('SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?')
+      .all(limit);
+    return rows.map(mapRowToDto);
+  }
+
+  getJobById(id: string): JobDto | undefined {
+    const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
+    return row ? mapRowToDto(row) : undefined;
+  }
+
+  createJob(input: CreateJobRequest): { job: JobDto; compilationSummary: JobCompilationSummary } {
+    const customerName = typeof input.customerName === 'string' ? input.customerName.trim() : '';
+    if (!customerName || customerName.length > 160) {
+      throw new HttpError(400, 'Nama pemesan/papan wajib diisi (maksimal 160 karakter).');
+    }
+
+    const eventDate = typeof input.eventDate === 'string' ? input.eventDate.trim() : '';
+    if (!ISO_DATE_REGEX.test(eventDate)) {
+      throw new HttpError(400, 'Tanggal acara wajib berformat YYYY-MM-DD.');
+    }
+
+    const templateKey: TemplateKey =
+      input.templateKey && VALID_TEMPLATES.has(input.templateKey) ? input.templateKey : 'custom';
+
+    const design = this.normalizeAndValidateDesign(input.design);
+    const jobId = `job-${crypto.randomUUID()}`;
+
+    const { svg90Filename, svg96Filename, summary } = this.generateAndPersistJobSvgs(jobId, design);
+
+    this.db
+      .prepare(
+        `INSERT INTO jobs (
+          id, customer_name, event_date, template_key,
+          board_width_mm, board_height_mm, margin_mm, auto_align_origin, dpi_mode,
+          design_json, svg_90_path, svg_96_path, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready')`
+      )
+      .run(
+        jobId,
+        customerName,
+        eventDate,
+        templateKey,
+        design.widthCm * 10,
+        design.heightCm * 10,
+        design.originMarginMm,
+        design.autoAlignOrigin ? 1 : 0,
+        design.dpiMode,
+        JSON.stringify(design),
+        svg90Filename,
+        svg96Filename
+      );
+
+    const created = this.getJobById(jobId);
+    if (!created) {
+      throw new HttpError(500, 'Gagal membaca kembali antrean pekerjaan yang baru disimpan.');
+    }
+
+    return {
+      job: created,
+      compilationSummary: summary,
+    };
+  }
+
+  updateJob(id: string, patch: UpdateJobRequest): JobDto {
+    const existingRow = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
+    if (!existingRow) {
+      throw new HttpError(404, 'Pekerjaan tidak ditemukan.');
+    }
+
+    const nextCustomerName =
+      patch.customerName !== undefined ? patch.customerName.trim() : existingRow.customer_name;
+    if (!nextCustomerName || nextCustomerName.length > 160) {
+      throw new HttpError(400, 'Nama pemesan/papan wajib diisi (maksimal 160 karakter).');
+    }
+
+    const nextEventDate =
+      patch.eventDate !== undefined ? patch.eventDate.trim() : existingRow.event_date;
+    if (!ISO_DATE_REGEX.test(nextEventDate)) {
+      throw new HttpError(400, 'Tanggal acara wajib berformat YYYY-MM-DD.');
+    }
+
+    const nextTemplateKey: TemplateKey =
+      patch.templateKey && VALID_TEMPLATES.has(patch.templateKey)
+        ? patch.templateKey
+        : existingRow.template_key;
+
+    const nextStatus: JobStatus =
+      patch.status !== undefined
+        ? VALID_STATUSES.has(patch.status)
+          ? patch.status
+          : (() => {
+              throw new HttpError(400, 'Status harus bernilai "ready" atau "cut".');
+            })()
+        : existingRow.status;
+
+    let nextCutAt = existingRow.cut_at;
+    if (patch.status === 'cut' && existingRow.status !== 'cut') {
+      nextCutAt = new Date().toISOString();
+    } else if (patch.status === 'ready') {
+      nextCutAt = null;
+    }
+
+    let nextDesign = JSON.parse(existingRow.design_json) as BoardDesignSpec;
+    let nextSvg90Path = existingRow.svg_90_path;
+    let nextSvg96Path = existingRow.svg_96_path;
+
+    if (patch.design !== undefined) {
+      nextDesign = this.normalizeAndValidateDesign(patch.design);
+      const generated = this.generateAndPersistJobSvgs(id, nextDesign);
+      nextSvg90Path = generated.svg90Filename;
+      nextSvg96Path = generated.svg96Filename;
+    }
+
+    this.db
+      .prepare(
+        `UPDATE jobs
+         SET customer_name = ?,
+             event_date = ?,
+             template_key = ?,
+             board_width_mm = ?,
+             board_height_mm = ?,
+             margin_mm = ?,
+             auto_align_origin = ?,
+             dpi_mode = ?,
+             design_json = ?,
+             svg_90_path = ?,
+             svg_96_path = ?,
+             status = ?,
+             cut_at = ?,
+             updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(
+        nextCustomerName,
+        nextEventDate,
+        nextTemplateKey,
+        nextDesign.widthCm * 10,
+        nextDesign.heightCm * 10,
+        nextDesign.originMarginMm,
+        nextDesign.autoAlignOrigin ? 1 : 0,
+        nextDesign.dpiMode,
+        JSON.stringify(nextDesign),
+        nextSvg90Path,
+        nextSvg96Path,
+        nextStatus,
+        nextCutAt,
+        id
+      );
+
+    const updated = this.getJobById(id);
+    if (!updated) {
+      throw new HttpError(500, 'Gagal memuat hasil pembaruan pekerjaan.');
+    }
+    return updated;
+  }
+
+  updateJobStatus(id: string, status: JobStatus): JobDto {
+    if (!VALID_STATUSES.has(status)) {
+      throw new HttpError(400, 'Status harus bernilai "ready" atau "cut".');
+    }
+    return this.updateJob(id, { status });
+  }
+
+  deleteJob(id: string): void {
+    const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
+    if (!row) {
+      throw new HttpError(404, 'Pekerjaan tidak ditemukan.');
+    }
+
+    this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
+
+    if (row.svg_90_path) {
+      fs.rmSync(path.join(this.cfg.svgsDir, row.svg_90_path), { force: true });
+    }
+    if (row.svg_96_path) {
+      fs.rmSync(path.join(this.cfg.svgsDir, row.svg_96_path), { force: true });
+    }
+  }
+
+  getJobSvg(
+    id: string,
+    requestedDpi?: '90' | '96'
+  ): { svgContent: string; downloadFilename: string; dpiMode: DpiMode } {
+    const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
+    if (!row) {
+      throw new HttpError(404, 'Pekerjaan tidak ditemukan.');
+    }
+
+    const dpiMode: DpiMode =
+      requestedDpi === '96'
+        ? 'inkscape_96'
+        : requestedDpi === '90'
+          ? 'inkscape_90'
+          : row.dpi_mode;
+
+    const storedRel = dpiMode === 'inkscape_96' ? row.svg_96_path : row.svg_90_path;
+    const expectedFilename = storedRel ?? `${row.id}-${dpiMode === 'inkscape_96' ? '96' : '90'}dpi.svg`;
+    const fullPath = path.join(this.cfg.svgsDir, expectedFilename);
+
+    let svgContent: string;
+    if (fs.existsSync(fullPath)) {
+      svgContent = fs.readFileSync(fullPath, 'utf8');
+    } else {
+      const design = JSON.parse(row.design_json) as BoardDesignSpec;
+      const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
+        applyAutoAlignOrigin: design.autoAlignOrigin,
+      });
+      svgContent = exportCompiledBoardToSvg(compiled, { dpiMode });
+      fs.mkdirSync(this.cfg.svgsDir, { recursive: true });
+      fs.writeFileSync(fullPath, svgContent, 'utf8');
+    }
+
+    const dpiLabel = dpiMode === 'inkscape_96' ? '96dpi' : '90dpi';
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}-${dpiLabel}.svg`;
+
+    return { svgContent, downloadFilename, dpiMode };
+  }
+
+  getJobTap(
+    id: string,
+    gcodeConfig: Partial<GCodeExporterConfig> = {}
+  ): { tapContent: string; downloadFilename: string } {
+    const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
+    if (!row) {
+      throw new HttpError(404, 'Pekerjaan tidak ditemukan.');
+    }
+
+    const design = JSON.parse(row.design_json) as BoardDesignSpec;
+    const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
+      applyAutoAlignOrigin: design.autoAlignOrigin,
+    });
+
+    const tapContent = this.gcodeExporter.exportFromSvgPaths(
+      compiled.paths.map((p) => p.pathDataMm),
+      {
+        boardHeightMm: compiled.boardHeightMm,
+        ...gcodeConfig,
+      }
+    );
+
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}.tap`;
+    return { tapContent, downloadFilename };
+  }
+}

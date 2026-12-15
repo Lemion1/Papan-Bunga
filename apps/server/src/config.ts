@@ -5,18 +5,30 @@ import { fileURLToPath } from 'node:url';
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const serverRootDir = path.resolve(currentDir, '..');
 
-export const serverConfig = {
+export interface ServerPathsConfig {
+  host: string;
+  port: number;
+  serverRootDir: string;
+  dataDir: string;
+  sqlitePath: string;
+  builtinFontsDir: string;
+  fontsDir: string;
+  svgsDir: string;
+}
+
+export const serverConfig: ServerPathsConfig = {
   host: process.env.HOST ?? '0.0.0.0',
   port: Number(process.env.PORT ?? 3001),
   serverRootDir,
   dataDir: path.join(serverRootDir, 'data'),
   sqlitePath: process.env.SQLITE_PATH ?? path.join(serverRootDir, 'data', 'styro-studio.db'),
-  fontsDir: path.join(serverRootDir, 'storage', 'fonts'),
-  svgsDir: path.join(serverRootDir, 'storage', 'svgs'),
+  builtinFontsDir: path.join(serverRootDir, 'assets', 'builtin-fonts'),
+  fontsDir: process.env.FONTS_DIR ?? path.join(serverRootDir, 'storage', 'fonts'),
+  svgsDir: process.env.SVGS_DIR ?? path.join(serverRootDir, 'storage', 'svgs'),
 };
 
-export function ensureServerDirectories(): void {
-  fs.mkdirSync(path.dirname(serverConfig.sqlitePath), { recursive: true });
-  fs.mkdirSync(serverConfig.fontsDir, { recursive: true });
-  fs.mkdirSync(serverConfig.svgsDir, { recursive: true });
+export function ensureServerDirectories(cfg: ServerPathsConfig = serverConfig): void {
+  fs.mkdirSync(path.dirname(cfg.sqlitePath), { recursive: true });
+  fs.mkdirSync(cfg.fontsDir, { recursive: true });
+  fs.mkdirSync(cfg.svgsDir, { recursive: true });
 }

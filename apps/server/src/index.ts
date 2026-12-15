@@ -3,11 +3,11 @@ import { ensureServerDirectories, serverConfig } from './config.js';
 import { getDatabase } from './db/connection.js';
 import { initializeSchema } from './db/schema.js';
 
-ensureServerDirectories();
+ensureServerDirectories(serverConfig);
 const db = getDatabase();
 initializeSchema(db);
 
-const app = createApp(db);
+const { app } = createApp(db, serverConfig);
 
 const server = app.listen(serverConfig.port, serverConfig.host, () => {
   console.log(
