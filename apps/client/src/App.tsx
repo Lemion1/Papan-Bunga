@@ -287,7 +287,7 @@ export function App() {
                     : undefined
                 }
               >
-                Diagnostik
+                Server &amp; Diagnostik
               </a>
             </nav>
 
@@ -319,17 +319,26 @@ export function App() {
                 <div>
                   <p className="font-bold">Gagal memuat koleksi font workshop ({fontsError})</p>
                   <p className="text-xs mt-0.5">
-                    Pastikan server API berjalan di port 3001 agar pratinjau vektor dan kirim PC
-                    aktif.
+                    Pastikan server API berjalan di port 3001 atau atur alamat IP LAN server bila
+                    membuka dari HP Android.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void reloadFonts()}
-                  className="btn-secondary px-3.5 py-2 text-xs font-semibold"
-                >
-                  Muat Ulang Font
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('health')}
+                    className="btn-secondary px-3.5 py-2 text-xs font-semibold"
+                  >
+                    Atur URL Server
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void reloadFonts()}
+                    className="btn-secondary px-3.5 py-2 text-xs font-semibold"
+                  >
+                    Muat Ulang Font
+                  </button>
+                </div>
               </div>
             )}
 
@@ -389,7 +398,9 @@ export function App() {
           />
         )}
 
-        {activeRoute === 'health' && <SystemHealthView />}
+        {activeRoute === 'health' && (
+          <SystemHealthView onServerUrlChanged={() => void reloadFonts()} />
+        )}
       </main>
 
       <footer

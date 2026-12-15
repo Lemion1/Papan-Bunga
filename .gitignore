@@ -17,4 +17,11 @@ apps/server/storage/svgs/*
 
 # Capacitor / Android build outputs
 apps/client/android/app/build/
+apps/client/android/build/
+apps/client/android/.gradle/
+apps/client/android/local.properties
 apps/client/.capacitor/
+*.apk
+*.aab
+*.keystore
+*.jks

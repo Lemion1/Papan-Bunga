@@ -7,6 +7,7 @@ import {
 } from '@styro/vector-engine';
 import { serverConfig } from '../config.js';
 import type { SqliteDatabase } from '../db/connection.js';
+import { getLanServerUrls } from '../networkInfo.js';
 
 interface CountRow {
   total: number;
@@ -28,6 +29,7 @@ export function createHealthRouter(db: SqliteDatabase): Router {
         service: '@styro/server',
         timestamp: new Date().toISOString(),
         uptimeSeconds: Math.floor(process.uptime()),
+        networkUrls: getLanServerUrls(serverConfig.port),
         vectorEngine: {
           version: VECTOR_ENGINE_VERSION,
           dpiModes: DPI_PX_PER_MM,

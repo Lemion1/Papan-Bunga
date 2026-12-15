@@ -108,6 +108,7 @@ export interface HealthCheckResponse {
   service: string;
   timestamp: string;
   uptimeSeconds: number;
+  networkUrls?: string[];
   vectorEngine: {
     version: string;
     dpiModes: Record<DpiMode, number>;

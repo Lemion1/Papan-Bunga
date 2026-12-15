@@ -1,15 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   DPI_PX_PER_MM,
   VECTOR_ENGINE_VERSION,
   type HealthCheckResponse,
 } from '@styro/vector-engine';
-import { fetchHealth } from '../api/clientApi';
+import {
+  clearApiBaseUrl,
+  fetchHealth,
+  getApiBaseUrl,
+  isNativeCapacitorApp,
+  setApiBaseUrl,
+  testServerConnection,
+} from '../api/clientApi';
 
 type FetchState =
   | { kind: 'loading' }
   | { kind: 'ready'; data: HealthCheckResponse; checkedAt: string }
   | { kind: 'error'; message: string; checkedAt: string };
+
+interface SystemHealthViewProps {
+  onServerUrlChanged?: () => void;
+}
 
 function formatTimeId(isoString: string): string {
   const date = new Date(isoString);
@@ -23,9 +34,18 @@ function formatTimeId(isoString: string): string {
   });
 }
 
-export function SystemHealthView() {
+export function SystemHealthView({ onServerUrlChanged }: SystemHealthViewProps) {
   const [healthState, setHealthState] = useState<FetchState>({ kind: 'loading' });
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [serverUrlInput, setServerUrlInput] = useState<string>(() => getApiBaseUrl());
+  const [activeServerUrl, setActiveServerUrl] = useState<string>(() => getApiBaseUrl());
+  const [savingUrl, setSavingUrl] = useState<boolean>(false);
+  const [urlFeedback, setUrlFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null
+  );
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const isNative = isNativeCapacitorApp();
 
   const checkHealth = useCallback(async (manualTrigger = false) => {
     if (manualTrigger) {
@@ -58,8 +78,157 @@ export function SystemHealthView() {
     void checkHealth(false);
   }, [checkHealth]);
 
+  const handleSaveServerUrl = async (event: FormEvent) => {
+    event.preventDefault();
+    setUrlFeedback(null);
+    setSavingUrl(true);
+
+    try {
+      const { normalizedUrl, health } = await testServerConnection(serverUrlInput);
+      setApiBaseUrl(normalizedUrl);
+      setActiveServerUrl(normalizedUrl);
+      setServerUrlInput(normalizedUrl);
+      setHealthState({
+        kind: 'ready',
+        data: health,
+        checkedAt: new Date().toISOString(),
+      });
+      setUrlFeedback({
+        kind: 'ok',
+        text: normalizedUrl
+          ? `Tersimpan dan terhubung ke ${normalizedUrl}. Koleksi font workshop sedang disinkronkan.`
+          : 'Kembali ke mode proxy lokal browser dan terhubung ke server.',
+      });
+      onServerUrlChanged?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghubungi URL server tersebut.';
+      setUrlFeedback({
+        kind: 'error',
+        text: msg,
+      });
+    } finally {
+      setSavingUrl(false);
+    }
+  };
+
+  const handleResetToLocalProxy = () => {
+    clearApiBaseUrl();
+    setServerUrlInput('');
+    setActiveServerUrl('');
+    setUrlFeedback({
+      kind: 'ok',
+      text: 'URL server direset ke proxy lokal browser (/api).',
+    });
+    void checkHealth(true);
+    onServerUrlChanged?.();
+  };
+
+  const handleCopyLanUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      window.setTimeout(() => setCopiedUrl(null), 2000);
+    } catch {
+      setCopiedUrl(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <section aria-labelledby="heading-pengaturan-server" className="surface-card p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 id="heading-pengaturan-server" className="text-lg font-bold">
+              Pengaturan URL Server Workshop (Android LAN / Domain)
+            </h2>
+            <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Pada aplikasi Android (.apk), masukkan alamat IP LAN komputer produksi (contoh:{' '}
+              <code className="font-mono">http://192.168.1.13:3001</code>) atau domain HTTPS server
+              Anda.
+            </p>
+          </div>
+
+          <span
+            className="rounded-md px-2.5 py-1 text-xs font-semibold"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {isNative ? 'Platform: Aplikasi Android (Capacitor)' : 'Platform: Browser Web'}
+          </span>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveServerUrl(e)} className="space-y-3" noValidate>
+          <div>
+            <label htmlFor="server-url-input" className="block text-sm font-semibold mb-1">
+              Alamat Server Backend (Kosongkan untuk proxy lokal di browser PC)
+            </label>
+            <input
+              id="server-url-input"
+              type="url"
+              value={serverUrlInput}
+              onChange={(e) => setServerUrlInput(e.target.value)}
+              placeholder="http://192.168.1.13:3001 atau https://studio.domain-anda.com"
+              className="field-input font-mono text-sm"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={savingUrl}
+              className="btn-primary px-4 py-2 text-sm font-bold"
+            >
+              {savingUrl ? 'Menguji Koneksi...' : 'Simpan & Uji Koneksi'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setServerUrlInput('http://10.0.2.2:3001')}
+              className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+            >
+              Isi Emulator Android (10.0.2.2:3001)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetToLocalProxy}
+              className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+            >
+              Reset ke Proxy Lokal
+            </button>
+          </div>
+        </form>
+
+        <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+          Target API aktif saat ini: {activeServerUrl || '(Proxy Lokal /api)'}
+        </p>
+
+        {urlFeedback && (
+          <div
+            role={urlFeedback.kind === 'error' ? 'alert' : 'status'}
+            aria-live="polite"
+            className="rounded-lg border px-3.5 py-2.5 text-sm font-medium"
+            style={
+              urlFeedback.kind === 'ok'
+                ? {
+                    backgroundColor: 'var(--status-ok-bg)',
+                    color: 'var(--status-ok-text)',
+                    borderColor: 'var(--status-ok-border)',
+                  }
+                : {
+                    backgroundColor: 'var(--status-err-bg)',
+                    color: 'var(--status-err-text)',
+                    borderColor: 'var(--status-err-border)',
+                  }
+            }
+          >
+            {urlFeedback.text}
+          </div>
+        )}
+      </section>
+
       <section aria-labelledby="heading-status-utama" className="surface-card p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-2">
@@ -113,9 +282,9 @@ export function SystemHealthView() {
                   GAGAL TERHUBUNG: Backend server belum merespons ({healthState.message})
                 </p>
                 <p className="text-sm">
-                  Pastikan proses backend berjalan di port 3001 dengan perintah{' '}
-                  <code className="font-mono font-semibold">npm run dev</code>, lalu tekan Periksa
-                  Ulang Koneksi.
+                  Pastikan server berjalan di port 3001 dengan perintah{' '}
+                  <code className="font-mono font-semibold">npm run dev</code> dan alamat URL server
+                  di atas sudah sesuai, lalu tekan Periksa Ulang Koneksi.
                 </p>
               </div>
             )}
@@ -143,7 +312,7 @@ export function SystemHealthView() {
             className="text-base font-bold border-b pb-2"
             style={{ borderColor: 'var(--border-panel)' }}
           >
-            Rincian Server &amp; Database SQLite
+            Rincian Server, Alamat LAN, &amp; Database SQLite
           </h2>
 
           {healthState.kind === 'loading' && (
@@ -159,28 +328,59 @@ export function SystemHealthView() {
           )}
 
           {healthState.kind === 'ready' && (
-            <dl className="space-y-3 text-sm">
-              <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt style={{ color: 'var(--text-muted)' }}>Layanan API</dt>
-                <dd className="font-mono font-semibold">{healthState.data.service}</dd>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt style={{ color: 'var(--text-muted)' }}>Driver SQLite</dt>
-                <dd className="font-mono font-semibold">{healthState.data.database.driver}</dd>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt style={{ color: 'var(--text-muted)' }}>Mode Jurnal</dt>
-                <dd className="font-mono font-semibold uppercase">
-                  {healthState.data.database.journalMode}
-                </dd>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt style={{ color: 'var(--text-muted)' }}>Lokasi File Database</dt>
-                <dd className="font-mono font-semibold break-all">
-                  {healthState.data.database.path}
-                </dd>
-              </div>
-            </dl>
+            <div className="space-y-4 text-sm">
+              <dl className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
+                  <dt style={{ color: 'var(--text-muted)' }}>Layanan API</dt>
+                  <dd className="font-mono font-semibold">{healthState.data.service}</dd>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
+                  <dt style={{ color: 'var(--text-muted)' }}>Driver SQLite</dt>
+                  <dd className="font-mono font-semibold">{healthState.data.database.driver}</dd>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
+                  <dt style={{ color: 'var(--text-muted)' }}>Mode Jurnal</dt>
+                  <dd className="font-mono font-semibold uppercase">
+                    {healthState.data.database.journalMode}
+                  </dd>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
+                  <dt style={{ color: 'var(--text-muted)' }}>Lokasi File Database</dt>
+                  <dd className="font-mono font-semibold break-all">
+                    {healthState.data.database.path}
+                  </dd>
+                </div>
+              </dl>
+
+              {healthState.data.networkUrls && healthState.data.networkUrls.length > 0 && (
+                <div
+                  className="pt-3 border-t space-y-2"
+                  style={{ borderColor: 'var(--border-panel)' }}
+                >
+                  <p className="text-xs font-bold">
+                    Alamat LAN Server (salin ke Aplikasi Android):
+                  </p>
+                  <ul className="space-y-2">
+                    {healthState.data.networkUrls.map((url) => (
+                      <li
+                        key={url}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg p-2"
+                        style={{ backgroundColor: 'var(--bg-subtle)' }}
+                      >
+                        <code className="font-mono text-xs break-all">{url}</code>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyLanUrl(url)}
+                          className="btn-secondary px-3 py-1 text-xs font-semibold"
+                        >
+                          {copiedUrl === url ? 'Tersalin' : 'Salin IP'}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
         </section>
 

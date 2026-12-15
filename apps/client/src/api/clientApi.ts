@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type {
   CreateJobRequest,
   FontCategory,
@@ -10,17 +11,96 @@ import type {
 
 const SERVER_URL_STORAGE_KEY = 'styro_server_base_url';
 
-export function getApiBaseUrl(): string {
-  if (typeof window === 'undefined') {
+export function isNativeCapacitorApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeServerUrl(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
     return '';
   }
-  const saved = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
-  return saved ? saved.replace(/\/+$/, '') : '';
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      'Format URL tidak valid. Gunakan awalan http:// atau https:// (contoh: http://192.168.1.10:3001).'
+    );
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Protokol URL harus http:// (LAN lokal) atau https:// (domain produksi).');
+  }
+
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const saved = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
+    if (saved && saved.trim().length > 0) {
+      return saved.trim().replace(/\/+$/, '');
+    }
+  }
+  const envDefault = import.meta.env.VITE_API_BASE_URL;
+  return envDefault ? envDefault.trim().replace(/\/+$/, '') : '';
+}
+
+export function setApiBaseUrl(rawUrl: string): string {
+  const normalized = normalizeServerUrl(rawUrl);
+  if (typeof window !== 'undefined') {
+    if (normalized) {
+      window.localStorage.setItem(SERVER_URL_STORAGE_KEY, normalized);
+    } else {
+      window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+    }
+  }
+  return normalized;
+}
+
+export function clearApiBaseUrl(): void {
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+  }
 }
 
 export function resolveApiUrl(relativePath: string): string {
   const base = getApiBaseUrl();
   return `${base}${relativePath}`;
+}
+
+export async function testServerConnection(rawUrl: string): Promise<{
+  normalizedUrl: string;
+  health: HealthCheckResponse;
+}> {
+  const normalizedUrl = normalizeServerUrl(rawUrl);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const target = `${normalizedUrl}/api/health`;
+    const res = await fetch(target, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    const health = await parseJsonOrThrow<HealthCheckResponse>(res);
+    return { normalizedUrl, health };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(
+        'Waktu koneksi habis (6 detik). Periksa IP LAN PC server, Wi-Fi yang sama, dan Windows Firewall port 3001.'
+      );
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
