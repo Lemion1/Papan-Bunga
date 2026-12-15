@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
-import type { BoardDesignSpec, TemplateKey, TextLineSpec } from '@styro/vector-engine';
+import type { AppUpdateInfoDto, BoardDesignSpec, TextLineSpec } from '@styro/vector-engine';
+import {
+  applyAppUpdate,
+  fetchAppUpdateInfo,
+  isAppUpdateAvailable,
+  isNativeCapacitorApp,
+} from './api/clientApi';
 import { BoardSettingsBar } from './components/BoardSettingsBar';
 import { FontManagerView } from './components/FontManagerView';
 import { LineControlPanel } from './components/LineControlPanel';
@@ -7,7 +13,7 @@ import { LiveVectorPreview } from './components/LiveVectorPreview';
 import { PcStationView } from './components/PcStationView';
 import { SubmitJobPanel } from './components/SubmitJobPanel';
 import { SystemHealthView } from './components/SystemHealthView';
-import { buildTemplateDesign, createDefaultLine } from './data/boardTemplates';
+import { createDefaultLine, createEmptyBoardDesign } from './data/boardTemplates';
 import { useWorkshopFonts } from './hooks/useWorkshopFonts';
 
 type ThemeMode = 'light' | 'dark';
@@ -50,11 +56,12 @@ export function App() {
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>(() =>
     typeof window === 'undefined' ? 'editor' : parseRouteFromPathname(window.location.pathname)
   );
-  const [activeTemplate, setActiveTemplate] = useState<TemplateKey>('duka_cita');
   const [design, setDesign] = useState<BoardDesignSpec>(() =>
-    buildTemplateDesign('duka_cita', [], 200, 100)
+    createEmptyBoardDesign([], 100, 50)
   );
   const [selectedLineId, setSelectedLineId] = useState<string | null>('baris-1');
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfoDto | null>(null);
+  const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState<boolean>(false);
 
   const {
     fonts,
@@ -64,6 +71,25 @@ export function App() {
     errorMessage: fontsError,
     reloadFonts,
   } = useWorkshopFonts();
+
+  const checkAppUpdate = useCallback(async () => {
+    try {
+      const info = await fetchAppUpdateInfo();
+      setUpdateInfo(info);
+    } catch {
+      // Abaikan diam-diam saat server belum terjangkau; status koneksi tampil di banner font/diagnostik.
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkAppUpdate();
+  }, [checkAppUpdate]);
+
+  const showUpdateBanner =
+    !dismissedUpdateBanner &&
+    isAppUpdateAvailable(updateInfo) &&
+    updateInfo !== null &&
+    (!isNativeCapacitorApp() || updateInfo.apkAvailable);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -113,14 +139,14 @@ export function App() {
     });
   }, [fonts]);
 
-  const handleSelectTemplate = (templateKey: TemplateKey) => {
-    setActiveTemplate(templateKey);
-    const nextDesign = buildTemplateDesign(templateKey, fonts, design.widthCm, design.heightCm);
+  const handleResetCanvas = () => {
+    const nextDesign = createEmptyBoardDesign(fonts, design.widthCm, design.heightCm);
     setDesign({
       ...nextDesign,
       dpiMode: design.dpiMode,
       autoAlignOrigin: design.autoAlignOrigin,
       originMarginMm: design.originMarginMm,
+      nesting: design.nesting ? { ...design.nesting } : nextDesign.nesting,
     });
     setSelectedLineId(nextDesign.lines[0]?.id ?? null);
   };
@@ -146,7 +172,7 @@ export function App() {
   };
 
   const handleAddLine = () => {
-    const defaultFontId = fonts[0]?.id ?? 'builtin-anton';
+    const defaultFontId = fonts[0]?.id ?? 'builtin-playbill';
     const nextLine = createDefaultLine(design.lines.length + 1, defaultFontId, {
       yMm: Math.min(design.heightCm * 10 - 120, 80 + design.lines.length * 130),
     });
@@ -304,6 +330,45 @@ export function App() {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 sm:py-6">
+        {showUpdateBanner && updateInfo && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-4 rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            style={{
+              backgroundColor: 'var(--status-warn-bg)',
+              color: 'var(--status-warn-text)',
+              borderColor: 'var(--status-warn-border)',
+            }}
+          >
+            <div className="space-y-0.5 text-sm">
+              <p className="font-bold">
+                Update Aplikasi Tersedia: v{updateInfo.latestVersion}
+                {updateInfo.apkSizeBytes
+                  ? ` (${(updateInfo.apkSizeBytes / (1024 * 1024)).toFixed(2)} MB)`
+                  : ''}
+              </p>
+              <p className="text-xs">{updateInfo.releaseNotes}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => applyAppUpdate(updateInfo)}
+                className="btn-primary px-4 py-2 text-xs sm:text-sm font-bold"
+              >
+                Update Aplikasi
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedUpdateBanner(true)}
+                className="btn-secondary px-3 py-2 text-xs font-semibold"
+              >
+                Nanti
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeRoute === 'editor' && (
           <div className="space-y-4">
             {fontsStatus === 'error' && (
@@ -370,14 +435,13 @@ export function App() {
 
                 <BoardSettingsBar
                   design={design}
-                  activeTemplate={activeTemplate}
-                  onSelectTemplate={handleSelectTemplate}
                   onUpdateBoard={handleUpdateBoard}
+                  onResetCanvas={handleResetCanvas}
                 />
 
                 <SubmitJobPanel
                   design={design}
-                  templateKey={activeTemplate}
+                  templateKey="custom"
                   onOpenPcStation={() => navigateTo('pc-station')}
                 />
               </div>
@@ -399,7 +463,17 @@ export function App() {
         )}
 
         {activeRoute === 'health' && (
-          <SystemHealthView onServerUrlChanged={() => void reloadFonts()} />
+          <SystemHealthView
+            updateInfo={updateInfo}
+            onUpdateInfoRefreshed={(info) => {
+              setUpdateInfo(info);
+              setDismissedUpdateBanner(false);
+            }}
+            onServerUrlChanged={() => {
+              void reloadFonts();
+              void checkAppUpdate();
+            }}
+          />
         )}
       </main>
 

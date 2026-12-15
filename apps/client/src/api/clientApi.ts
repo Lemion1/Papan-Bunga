@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import type {
+  AppUpdateInfoDto,
   CreateJobRequest,
   FontCategory,
   FontDto,
@@ -7,7 +8,15 @@ import type {
   HealthCheckResponse,
   JobDto,
   JobStatus,
+  NestingStats,
 } from '@styro/vector-engine';
+
+export const CLIENT_APP_VERSION =
+  typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.1.1';
+export const CLIENT_APP_VERSION_CODE =
+  typeof __APP_VERSION_CODE__ === 'number' ? __APP_VERSION_CODE__ : 3;
+export const CLIENT_APP_BUILD_TIMESTAMP =
+  typeof __APP_BUILD_TIMESTAMP__ === 'number' ? __APP_BUILD_TIMESTAMP__ : 0;
 
 const SERVER_URL_STORAGE_KEY = 'styro_server_base_url';
 
@@ -125,6 +134,54 @@ export async function fetchHealth(): Promise<HealthCheckResponse> {
   return parseJsonOrThrow<HealthCheckResponse>(res);
 }
 
+export async function fetchAppUpdateInfo(): Promise<AppUpdateInfoDto> {
+  const res = await fetch(resolveApiUrl('/api/app/version'), {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  return parseJsonOrThrow<AppUpdateInfoDto>(res);
+}
+
+export function isAppUpdateAvailable(info: AppUpdateInfoDto | null): boolean {
+  if (!info) return false;
+  if (info.latestVersionCode > CLIENT_APP_VERSION_CODE) {
+    return true;
+  }
+  if (
+    info.latestVersionCode === CLIENT_APP_VERSION_CODE &&
+    info.latestVersion !== CLIENT_APP_VERSION
+  ) {
+    return true;
+  }
+  // Deteksi juga bila APK di server dibangun ulang lebih dari 2 menit setelah build aplikasi terpasang.
+  if (isNativeCapacitorApp() && info.apkUpdatedAt && CLIENT_APP_BUILD_TIMESTAMP > 0) {
+    const serverApkMs = Date.parse(info.apkUpdatedAt);
+    if (Number.isFinite(serverApkMs) && serverApkMs - CLIENT_APP_BUILD_TIMESTAMP > 120_000) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function applyAppUpdate(info: AppUpdateInfoDto): void {
+  if (isNativeCapacitorApp()) {
+    if (!info.downloadApkUrl) {
+      return;
+    }
+    const targetUrl = resolveApiUrl(info.downloadApkUrl);
+    const link = document.createElement('a');
+    link.href = targetUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return;
+  }
+
+  window.location.reload();
+}
+
 export async function fetchFonts(): Promise<FontDto[]> {
   const res = await fetch(resolveApiUrl('/api/fonts'), {
     headers: { Accept: 'application/json' },
@@ -172,8 +229,11 @@ export interface CreateJobResponse {
   job: JobDto;
   compilationSummary: {
     pathCount: number;
+    sheetCount: number;
     contentBoundsMm: { x: number; y: number; width: number; height: number } | null;
     autoAligned: boolean;
+    nested?: boolean;
+    nestingStats?: NestingStats | null;
   };
 }
 
@@ -226,21 +286,33 @@ export interface GeneratedTapResponse {
 
 export async function generateJobTap(
   jobId: string,
-  config: Partial<GCodeExporterConfig>
+  config: Partial<GCodeExporterConfig>,
+  sheetNumber = 1
 ): Promise<GeneratedTapResponse> {
-  const res = await fetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/tap`), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify(config),
-  });
+  const res = await fetch(
+    resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/tap?sheet=${sheetNumber}`),
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(config),
+    }
+  );
   return parseJsonOrThrow<GeneratedTapResponse>(res);
 }
 
-export function getJobThumbnailUrl(jobId: string): string {
-  return resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1`);
+export function getJobThumbnailUrl(jobId: string, sheetNumber = 1): string {
+  return resolveApiUrl(
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}`
+  );
+}
+
+export function getJobSvgDownloadUrl(jobId: string, dpi: '90' | '96', sheetNumber = 1): string {
+  return resolveApiUrl(
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=${dpi}&download=1&sheet=${sheetNumber}`
+  );
 }
 
 export function triggerTextFileDownload(

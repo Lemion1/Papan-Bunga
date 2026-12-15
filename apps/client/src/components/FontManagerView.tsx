@@ -28,7 +28,7 @@ export function FontManagerView({
   onRefreshFonts,
 }: FontManagerViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [customName, setCustomName] = useState<string>('');
   const [category, setCategory] = useState<FontCategory>('custom');
   const [uploading, setUploading] = useState<boolean>(false);
@@ -36,32 +36,52 @@ export function FontManagerView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
+  const isMultiFile = selectedFiles.length > 1;
+
   const handleUpload = async (event: FormEvent) => {
     event.preventDefault();
     setActionError(null);
     setActionSuccess(null);
 
-    if (!selectedFile) {
-      setActionError('Pilih file font .ttf atau .otf dari perangkat Anda terlebih dahulu.');
+    if (selectedFiles.length === 0) {
+      setActionError('Pilih satu atau beberapa file font .ttf / .otf terlebih dahulu.');
       return;
     }
 
     setUploading(true);
+    const uploadedNames: string[] = [];
+    const failedMessages: string[] = [];
+
     try {
-      const created = await uploadFontFile({
-        file: selectedFile,
-        name: customName,
-        category,
-      });
-      setActionSuccess(`Font "${created.name}" berhasil diunggah dan siap dipakai di editor.`);
-      setSelectedFile(null);
-      setCustomName('');
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+      for (const file of selectedFiles) {
+        try {
+          const created = await uploadFontFile({
+            file,
+            name: isMultiFile ? undefined : customName,
+            category,
+          });
+          uploadedNames.push(created.name);
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : 'Gagal mengunggah';
+          failedMessages.push(`${file.name}: ${detail}`);
+        }
       }
-      await onRefreshFonts();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal mengunggah file font.');
+
+      if (uploadedNames.length > 0) {
+        setActionSuccess(
+          `${uploadedNames.length} font berhasil ditambahkan (${uploadedNames.join(', ')}) dan langsung siap dipakai di Editor.`
+        );
+        setSelectedFiles([]);
+        setCustomName('');
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+        await onRefreshFonts();
+      }
+
+      if (failedMessages.length > 0) {
+        setActionError(failedMessages.join(' | '));
+      }
     } finally {
       setUploading(false);
     }
@@ -91,8 +111,9 @@ export function FontManagerView({
             Unggah Font Workshop (.ttf / .otf)
           </h2>
           <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Tambahkan koleksi font milik bengkel Anda agar langsung tersedia di editor HP dan server
-            produksi PC.
+            Pilih satu atau banyak file font sekaligus (misalnya Playbill, Bernard MT Condensed,
+            Franklin Gothic Heavy, atau Sandler milik bengkel Anda) agar langsung tersedia di HP
+            dan PC produksi.
           </p>
         </div>
 
@@ -100,28 +121,40 @@ export function FontManagerView({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label htmlFor="font-file-input" className="block text-sm font-semibold mb-1">
-                Pilih File Font (.ttf atau .otf)
+                Pilih File Font (.ttf atau .otf, bisa banyak)
               </label>
               <input
                 ref={fileInputRef}
                 id="font-file-input"
                 type="file"
                 accept=".ttf,.otf"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                multiple
+                onChange={(e) => setSelectedFiles(Array.from(e.target.files ?? []))}
                 className="field-input text-sm"
               />
+              {selectedFiles.length > 0 && (
+                <p className="text-xs font-mono mt-1" style={{ color: 'var(--text-muted)' }}>
+                  {selectedFiles.length} file dipilih:{' '}
+                  {selectedFiles.map((f) => f.name).join(', ')}
+                </p>
+              )}
             </div>
 
             <div>
               <label htmlFor="font-name-input" className="block text-sm font-semibold mb-1">
-                Nama Tampilan (Opsional)
+                Nama Tampilan (Opsional, 1 File)
               </label>
               <input
                 id="font-name-input"
                 type="text"
-                value={customName}
+                disabled={isMultiFile}
+                value={isMultiFile ? '' : customName}
                 onChange={(e) => setCustomName(e.target.value)}
-                placeholder="Otomatis dari nama font jika kosong"
+                placeholder={
+                  isMultiFile
+                    ? 'Otomatis memakai nama asli tiap font'
+                    : 'Otomatis dari nama font jika kosong'
+                }
                 className="field-input"
               />
             </div>
@@ -178,7 +211,11 @@ export function FontManagerView({
             disabled={uploading}
             className="btn-primary px-5 py-2.5 text-sm font-bold"
           >
-            {uploading ? 'Mengunggah & Memvalidasi Font...' : 'Unggah Font Workshop'}
+            {uploading
+              ? 'Mengunggah & Memvalidasi Font...'
+              : selectedFiles.length > 1
+                ? `Unggah ${selectedFiles.length} Font Workshop`
+                : 'Unggah Font Workshop'}
           </button>
         </form>
       </section>

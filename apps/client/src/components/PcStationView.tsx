@@ -4,8 +4,8 @@ import {
   deleteProductionJob,
   fetchJobs,
   generateJobTap,
+  getJobSvgDownloadUrl,
   getJobThumbnailUrl,
-  resolveApiUrl,
   triggerTextFileDownload,
   updateJobStatus,
 } from '../api/clientApi';
@@ -55,6 +55,7 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [tapModal, setTapModal] = useState<PreviewModalState | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [selectedSheetByJob, setSelectedSheetByJob] = useState<Record<string, number>>({});
 
   const loadJobs = useCallback(async (silent = false) => {
     if (!silent) {
@@ -128,11 +129,11 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
     }
   };
 
-  const handleDownloadTap = async (job: JobDto) => {
+  const handleDownloadTap = async (job: JobDto, sheetNumber: number) => {
     setBusyJobId(job.id);
     setActionError(null);
     try {
-      const generated = await generateJobTap(job.id, gcodeConfig);
+      const generated = await generateJobTap(job.id, gcodeConfig, sheetNumber);
       triggerTextFileDownload(generated.downloadFilename, generated.tapContent);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Gagal menghasilkan file .tap.');
@@ -141,13 +142,13 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
     }
   };
 
-  const handlePreviewTap = async (job: JobDto) => {
+  const handlePreviewTap = async (job: JobDto, sheetNumber: number) => {
     setBusyJobId(job.id);
     setActionError(null);
     try {
-      const generated = await generateJobTap(job.id, gcodeConfig);
+      const generated = await generateJobTap(job.id, gcodeConfig, sheetNumber);
       setTapModal({
-        customerName: job.customerName,
+        customerName: `${job.customerName}${job.sheetCount > 1 ? ` (Lembar ${sheetNumber})` : ''}`,
         downloadFilename: generated.downloadFilename,
         lineCount: generated.lineCount,
         tapContent: generated.tapContent,
@@ -361,6 +362,8 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
             const isBusy = busyJobId === job.id;
             const isReady = job.status === 'ready';
             const isConfirmingDelete = confirmDeleteId === job.id;
+            const totalSheets = Math.max(1, job.sheetCount || 1);
+            const activeSheet = Math.min(totalSheets, Math.max(1, selectedSheetByJob[job.id] ?? 1));
 
             return (
               <article key={job.id} className="surface-card p-4 flex flex-col gap-4">
@@ -368,8 +371,14 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
                   <div className="space-y-0.5 min-w-0">
                     <h3 className="text-base font-bold break-words">{job.customerName}</h3>
                     <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
-                      Acara: {job.eventDate} | Ukuran: {job.boardWidthCm} x {job.boardHeightCm} cm |{' '}
-                      {job.autoAlignOrigin ? `Origin ${job.marginMm} mm` : 'Posisi Bebas'}
+                      Acara: {job.eventDate} | Lembaran: {job.boardWidthCm} x {job.boardHeightCm} cm
+                      {totalSheets > 1 ? ` | ${totalSheets} Lembar` : ''}
+                      {' | '}
+                      {job.design.nesting?.enabled !== false
+                        ? `Hemat Sterofoam (celah ${job.design.nesting?.partGapMm ?? 6} mm)`
+                        : job.autoAlignOrigin
+                          ? `Pola Desain (origin ${job.marginMm} mm)`
+                          : 'Pola Desain'}
                     </p>
                   </div>
 
@@ -393,6 +402,32 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
                   </span>
                 </div>
 
+                {totalSheets > 1 && (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5"
+                    role="tablist"
+                    aria-label={`Pilih lembar untuk ${job.customerName}`}
+                  >
+                    {Array.from({ length: totalSheets }, (_, idx) => {
+                      const sheetNum = idx + 1;
+                      return (
+                        <button
+                          key={sheetNum}
+                          type="button"
+                          role="tab"
+                          aria-selected={activeSheet === sheetNum}
+                          onClick={() =>
+                            setSelectedSheetByJob((prev) => ({ ...prev, [job.id]: sheetNum }))
+                          }
+                          className="segment-btn px-3 py-1.5 text-xs font-semibold min-h-[38px]"
+                        >
+                          Lembar {sheetNum}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div
                   className="w-full aspect-[2/1] rounded-lg border overflow-hidden flex items-center justify-center p-2"
                   style={{
@@ -401,44 +436,46 @@ export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
                   }}
                 >
                   <img
-                    src={getJobThumbnailUrl(job.id)}
+                    src={getJobThumbnailUrl(job.id, activeSheet)}
                     width={400}
                     height={200}
-                    alt={`Pratinjau vektor garis potong papan ${job.customerName}`}
+                    alt={`Pratinjau vektor garis potong papan ${job.customerName} lembar ${activeSheet}`}
                     className="w-full h-full object-contain"
                   />
                 </div>
 
                 <div className="flex flex-wrap gap-2">
                   <a
-                    href={resolveApiUrl(job.downloadSvg90Url)}
+                    href={getJobSvgDownloadUrl(job.id, '90', activeSheet)}
                     download
                     className="btn-primary inline-flex items-center justify-center px-3.5 py-2 text-xs sm:text-sm font-bold no-underline"
                   >
-                    Download .svg (90 DPI)
+                    Download .svg (90 DPI){totalSheets > 1 ? ` L${activeSheet}` : ''}
                   </a>
 
                   <a
-                    href={resolveApiUrl(job.downloadSvg96Url)}
+                    href={getJobSvgDownloadUrl(job.id, '96', activeSheet)}
                     download
                     className="btn-secondary inline-flex items-center justify-center px-3.5 py-2 text-xs sm:text-sm font-semibold no-underline"
                   >
-                    Download .svg (96 DPI)
+                    Download .svg (96 DPI){totalSheets > 1 ? ` L${activeSheet}` : ''}
                   </a>
 
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void handleDownloadTap(job)}
+                    onClick={() => void handleDownloadTap(job, activeSheet)}
                     className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
                   >
-                    {isBusy ? 'Memproses...' : 'Download .tap (Beta)'}
+                    {isBusy
+                      ? 'Memproses...'
+                      : `Download .tap (Beta)${totalSheets > 1 ? ` L${activeSheet}` : ''}`}
                   </button>
 
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void handlePreviewTap(job)}
+                    onClick={() => void handlePreviewTap(job, activeSheet)}
                     className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
                   >
                     Pratinjau .tap

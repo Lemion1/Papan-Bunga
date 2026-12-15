@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useDeferredValue, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   compileBoardGeometry,
   type BoardDesignSpec,
@@ -15,6 +15,8 @@ interface LiveVectorPreviewProps {
   onSelectLine: (lineId: string) => void;
   onDragLinePosition: (lineId: string, nextXMm: number, nextYMm: number) => void;
 }
+
+type PreviewPerspective = 'design' | 'cutting';
 
 const ZOOM_LEVELS = [1, 1.5, 2, 3] as const;
 
@@ -38,11 +40,16 @@ export function LiveVectorPreview({
   onSelectLine,
   onDragLinePosition,
 }: LiveVectorPreviewProps) {
+  const [perspective, setPerspective] = useState<PreviewPerspective>('design');
   const [wireframeMode, setWireframeMode] = useState<boolean>(false);
-  const [previewAutoAlign, setPreviewAutoAlign] = useState<boolean>(false);
   const [zoom, setZoom] = useState<number>(1);
+  const [activeSheetIndex, setActiveSheetIndex] = useState<number>(0);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+
+  const isCuttingView = perspective === 'cutting';
+  const deferredDesign = useDeferredValue(design);
+  const nestingEnabled = deferredDesign.nesting?.enabled ?? true;
 
   const compilation = useMemo<{
     result: CompiledBoardResult | null;
@@ -51,7 +58,7 @@ export function LiveVectorPreview({
     if (!fontsReady) {
       return { result: null, error: null };
     }
-    const missingFont = design.lines.find(
+    const missingFont = deferredDesign.lines.find(
       (line) => line.text.trim().length > 0 && !registry.has(line.fontId)
     );
     if (missingFont) {
@@ -62,8 +69,9 @@ export function LiveVectorPreview({
     }
 
     try {
-      const result = compileBoardGeometry(design, registry, {
-        applyAutoAlignOrigin: previewAutoAlign,
+      const result = compileBoardGeometry(deferredDesign, registry, {
+        applyAutoAlignOrigin: isCuttingView ? deferredDesign.autoAlignOrigin : false,
+        applyNesting: isCuttingView ? nestingEnabled : false,
       });
       return { result, error: null };
     } catch (err) {
@@ -72,14 +80,14 @@ export function LiveVectorPreview({
         error: err instanceof Error ? err.message : 'Gagal menyusun pratinjau vektor.',
       };
     }
-  }, [design, registry, registryVersion, fontsReady, previewAutoAlign]);
+  }, [deferredDesign, registry, registryVersion, fontsReady, isCuttingView, nestingEnabled]);
 
   const boardWidthMm = Math.max(10, design.widthCm * 10);
   const boardHeightMm = Math.max(10, design.heightCm * 10);
 
   const lineBoundsMap = useMemo(() => {
     const map = new Map<string, { minX: number; minY: number; maxX: number; maxY: number }>();
-    if (!compilation.result) {
+    if (!compilation.result || isCuttingView) {
       return map;
     }
     for (const p of compilation.result.paths) {
@@ -100,7 +108,7 @@ export function LiveVectorPreview({
       }
     }
     return map;
-  }, [compilation.result]);
+  }, [compilation.result, isCuttingView]);
 
   const isOutOfBounds = useMemo(() => {
     const bounds = compilation.result?.contentBoundsMm;
@@ -108,8 +116,8 @@ export function LiveVectorPreview({
     return (
       bounds.x < 0 ||
       bounds.y < 0 ||
-      bounds.x + bounds.width > boardWidthMm ||
-      bounds.y + bounds.height > boardHeightMm
+      bounds.x + bounds.width > boardWidthMm + 0.5 ||
+      bounds.y + bounds.height > boardHeightMm + 0.5
     );
   }, [compilation.result, boardWidthMm, boardHeightMm]);
 
@@ -118,7 +126,7 @@ export function LiveVectorPreview({
     lineId: string
   ) => {
     onSelectLine(lineId);
-    if (previewAutoAlign) {
+    if (isCuttingView) {
       return;
     }
     const svgEl = svgRef.current;
@@ -170,7 +178,35 @@ export function LiveVectorPreview({
     }
   };
 
+  const showLightCuttingSheet = wireframeMode || isCuttingView;
   const wireframeStrokeWidth = Math.max(0.8, (boardWidthMm / 950) / zoom);
+  const nestingStats = compilation.result?.nestingStats;
+  const sheetCount = isCuttingView ? (compilation.result?.sheetCount ?? 1) : 1;
+  const safeSheetIndex = isCuttingView ? Math.min(activeSheetIndex, Math.max(0, sheetCount - 1)) : 0;
+
+  const activeSheetPaths = useMemo(() => {
+    if (!compilation.result) return [];
+    if (!isCuttingView) return compilation.result.paths;
+    return compilation.result.paths.filter((p) => p.sheetIndex === safeSheetIndex);
+  }, [compilation.result, isCuttingView, safeSheetIndex]);
+
+  const activeSheetBounds = useMemo(() => {
+    if (activeSheetPaths.length === 0) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of activeSheetPaths) {
+      minX = Math.min(minX, p.boundsMm.x);
+      minY = Math.min(minY, p.boundsMm.y);
+      maxX = Math.max(maxX, p.boundsMm.x + p.boundsMm.width);
+      maxY = Math.max(maxY, p.boundsMm.y + p.boundsMm.height);
+    }
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }, [activeSheetPaths]);
+
+  const usedBottomY = activeSheetBounds ? activeSheetBounds.y + activeSheetBounds.height : 0;
+  const remainingHeightCm = Math.max(0, (boardHeightMm - usedBottomY) / 10);
 
   return (
     <section
@@ -181,35 +217,114 @@ export function LiveVectorPreview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 id="heading-live-preview" className="text-base font-bold">
-            Pratinjau Vektor Live ({design.widthCm} x {design.heightCm} cm)
+            {isCuttingView
+              ? `Pola Potong CNC (${design.widthCm} x ${design.heightCm} cm)`
+              : `Pratinjau Desain Papan (${design.widthCm} x ${design.heightCm} cm)`}
           </h2>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {previewAutoAlign
-              ? `Pratinjau posisi rapatan pojok (margin ${design.originMarginMm} mm)`
-              : 'Sentuh atau seret baris teks langsung pada papan untuk menggeser posisi'}
+            {isCuttingView
+              ? nestingEnabled
+                ? `Auto-Nesting aktif: celah pahat ${design.nesting?.partGapMm ?? 6} mm, identik 100% dengan file .svg/.tap`
+                : `Pola potong mengikuti posisi desain dengan margin ${design.originMarginMm} mm`
+              : 'Sentuh atau seret baris teks untuk menyusun komposisi papan bunga'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Mode tampilan pratinjau">
+          <button
+            type="button"
+            onClick={() => setPerspective('design')}
+            aria-pressed={!isCuttingView}
+            className="segment-btn px-3 py-2 text-xs sm:text-sm font-semibold"
+          >
+            Desain Papan
+          </button>
+          <button
+            type="button"
+            onClick={() => setPerspective('cutting')}
+            aria-pressed={isCuttingView}
+            className="segment-btn px-3 py-2 text-xs sm:text-sm font-semibold"
+          >
+            Pola Potong (Hemat Bahan)
+          </button>
           <button
             type="button"
             onClick={() => setWireframeMode((prev) => !prev)}
             aria-pressed={wireframeMode}
             className="segment-btn px-3 py-2 text-xs sm:text-sm font-semibold"
           >
-            {wireframeMode ? 'Mode Garis Potong (Aktif)' : 'Mode Garis Potong (Wireframe)'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPreviewAutoAlign((prev) => !prev)}
-            aria-pressed={previewAutoAlign}
-            className="segment-btn px-3 py-2 text-xs sm:text-sm font-semibold"
-          >
-            {previewAutoAlign ? 'Origin Pojok: Aktif' : 'Cek Origin Pojok'}
+            {wireframeMode ? 'Wireframe: Aktif' : 'Garis Potong (Wireframe)'}
           </button>
         </div>
       </div>
+
+      {isCuttingView && activeSheetBounds && (
+        <div
+          role="status"
+          className="rounded-lg border px-3 py-2 text-xs font-medium space-y-2"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            color: 'var(--status-ok-text)',
+            borderColor: 'var(--status-ok-border)',
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Lembar {safeSheetIndex + 1} dari {sheetCount}:{' '}
+              <strong className="font-mono">
+                {(activeSheetBounds.width / 10).toFixed(1)} x{' '}
+                {(activeSheetBounds.height / 10).toFixed(1)} cm
+              </strong>
+              {sheetCount === 1 && nestingStats
+                ? ` | Hemat tinggi ${nestingStats.savedHeightPercent}%`
+                : ` | Terbagi otomatis ke ${sheetCount} lembaran tanpa huruf terpotong`}
+            </span>
+            <span className="font-mono">
+              Sisa bawah utuh: ~{remainingHeightCm.toFixed(1)} cm
+              {nestingStats && nestingStats.rotatedPiecesCount > 0
+                ? ` | ${nestingStats.rotatedPiecesCount} diputar 90°`
+                : ''}
+            </span>
+          </div>
+
+          {sheetCount > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Pilih lembar potongan">
+                {Array.from({ length: sheetCount }, (_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    role="tab"
+                    aria-selected={safeSheetIndex === idx}
+                    onClick={() => setActiveSheetIndex(idx)}
+                    className="segment-btn px-3 py-1 text-xs font-semibold min-h-[38px]"
+                  >
+                    Lembar {idx + 1}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safeSheetIndex <= 0}
+                  onClick={() => setActiveSheetIndex(Math.max(0, safeSheetIndex - 1))}
+                  className="btn-secondary px-2.5 py-1 text-xs font-semibold min-h-[38px]"
+                >
+                  ‹ Sebelumnya
+                </button>
+                <button
+                  type="button"
+                  disabled={safeSheetIndex >= sheetCount - 1}
+                  onClick={() => setActiveSheetIndex(Math.min(sheetCount - 1, safeSheetIndex + 1))}
+                  className="btn-secondary px-2.5 py-1 text-xs font-semibold min-h-[38px]"
+                >
+                  Berikutnya ›
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1.5" role="group" aria-label="Pembesaran pratinjau">
@@ -231,11 +346,11 @@ export function LiveVectorPreview({
 
         {compilation.result && (
           <div className="font-mono" style={{ color: 'var(--text-muted)' }}>
-            {compilation.result.paths.length} path potong
+            {compilation.result.paths.length} potongan
             {compilation.result.contentBoundsMm && (
               <>
                 {' '}
-                | Area teks: {(compilation.result.contentBoundsMm.width / 10).toFixed(1)} x{' '}
+                | Area: {(compilation.result.contentBoundsMm.width / 10).toFixed(1)} x{' '}
                 {(compilation.result.contentBoundsMm.height / 10).toFixed(1)} cm
               </>
             )}
@@ -246,15 +361,32 @@ export function LiveVectorPreview({
       {isOutOfBounds && (
         <div
           role="alert"
-          className="rounded-lg border px-3 py-2 text-xs font-medium"
+          className="rounded-lg border px-3 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2"
           style={{
             backgroundColor: 'var(--status-warn-bg)',
             color: 'var(--status-warn-text)',
             borderColor: 'var(--status-warn-border)',
           }}
         >
-          Peringatan batas lembaran: Sebagian huruf keluar dari area {design.widthCm} x{' '}
-          {design.heightCm} cm. Perkecil tinggi huruf atau geser posisi Y.
+          <span>
+            {!isCuttingView && nestingEnabled
+              ? `Potongan melebihi 1 lembaran (${design.widthCm} x ${design.heightCm} cm). Buka Pola Potong (Hemat Bahan) untuk melihat pembagian Lembar 1, Lembar 2, dst.`
+              : isCuttingView && !nestingEnabled
+                ? `Sebagian potongan melebihi area ${design.widthCm} x ${design.heightCm} cm. Aktifkan "Hemat Bahan (Auto-Nesting)" di bawah agar otomatis dibagi ke beberapa lembar.`
+                : `Peringatan batas lembaran: Sebagian potongan melebihi area ${design.widthCm} x ${design.heightCm} cm. Perkecil tinggi huruf atau perbesar ukuran lembaran.`}
+          </span>
+          {!isCuttingView && nestingEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                setPerspective('cutting');
+                setActiveSheetIndex(0);
+              }}
+              className="btn-primary px-3 py-1.5 text-xs font-bold shrink-0"
+            >
+              Lihat Lembar 1, 2, dst.
+            </button>
+          )}
         </div>
       )}
 
@@ -262,7 +394,7 @@ export function LiveVectorPreview({
         className="w-full overflow-auto rounded-lg border"
         style={{
           borderColor: 'var(--border-strong)',
-          backgroundColor: wireframeMode ? '#E2E8F0' : '#0F172A',
+          backgroundColor: showLightCuttingSheet ? '#E2E8F0' : '#0F172A',
           maxHeight: '52vh',
         }}
       >
@@ -271,7 +403,7 @@ export function LiveVectorPreview({
             role="status"
             aria-live="polite"
             className="flex items-center justify-center py-16 px-4 text-sm font-medium"
-            style={{ color: '#F8FAFC' }}
+            style={{ color: showLightCuttingSheet ? '#0F172A' : '#F8FAFC' }}
           >
             Memuat koleksi font workshop ke mesin vektor...
           </div>
@@ -306,21 +438,33 @@ export function LiveVectorPreview({
               role="img"
               aria-label={`Pratinjau papan sterofoam ukuran ${design.widthCm} kali ${design.heightCm} sentimeter`}
               style={{
-                backgroundColor: wireframeMode ? '#FFFFFF' : '#1E293B',
-                border: wireframeMode ? '1.5px solid #0F172A' : '1.5px solid #475569',
+                backgroundColor: showLightCuttingSheet ? '#FFFFFF' : '#1E293B',
+                border: showLightCuttingSheet ? '1.5px solid #0F172A' : '1.5px solid #475569',
               }}
             >
-              {previewAutoAlign && (
-                <rect
-                  x={design.originMarginMm}
-                  y={design.originMarginMm}
-                  width={Math.max(1, boardWidthMm - design.originMarginMm * 2)}
-                  height={Math.max(1, boardHeightMm - design.originMarginMm * 2)}
-                  fill="none"
-                  stroke={wireframeMode ? '#047857' : '#34D399'}
-                  strokeWidth={Math.max(1.5, boardWidthMm / 800)}
-                  strokeDasharray={`${boardWidthMm / 120} ${boardWidthMm / 120}`}
-                />
+              {isCuttingView && usedBottomY > 0 && usedBottomY < boardHeightMm - 15 && (
+                <>
+                  <rect
+                    x={0}
+                    y={usedBottomY + (design.nesting?.partGapMm ?? 6)}
+                    width={boardWidthMm}
+                    height={Math.max(
+                      0,
+                      boardHeightMm - usedBottomY - (design.nesting?.partGapMm ?? 6)
+                    )}
+                    fill="#ECFDF5"
+                    opacity={0.75}
+                  />
+                  <line
+                    x1={0}
+                    y1={usedBottomY + (design.nesting?.partGapMm ?? 6)}
+                    x2={boardWidthMm}
+                    y2={usedBottomY + (design.nesting?.partGapMm ?? 6)}
+                    stroke="#047857"
+                    strokeWidth={Math.max(2, boardWidthMm / 650)}
+                    strokeDasharray={`${boardWidthMm / 90} ${boardWidthMm / 120}`}
+                  />
+                </>
               )}
 
               {compilation.result.paths.length === 0 && (
@@ -328,7 +472,7 @@ export function LiveVectorPreview({
                   x={boardWidthMm / 2}
                   y={boardHeightMm / 2}
                   textAnchor="middle"
-                  fill={wireframeMode ? '#475569' : '#CBD5E1'}
+                  fill={showLightCuttingSheet ? '#475569' : '#CBD5E1'}
                   fontSize={Math.max(28, boardHeightMm / 18)}
                 >
                   Ketik teks pada panel baris untuk melihat hasil vektor
@@ -336,7 +480,7 @@ export function LiveVectorPreview({
               )}
 
               {design.lines.map((line) => {
-                const linePaths = compilation.result!.paths.filter((p) => p.lineId === line.id);
+                const linePaths = activeSheetPaths.filter((p) => p.lineId === line.id);
                 if (linePaths.length === 0) return null;
                 const isSelected = line.id === selectedLineId;
                 const box = lineBoundsMap.get(line.id);
@@ -347,7 +491,7 @@ export function LiveVectorPreview({
                     onPointerDown={(e) => handleLinePointerDown(e, line.id)}
                     onPointerMove={handleLinePointerMove}
                     onPointerUp={handleLinePointerUp}
-                    style={{ cursor: previewAutoAlign ? 'pointer' : 'grab' }}
+                    style={{ cursor: isCuttingView ? 'pointer' : 'grab' }}
                   >
                     {box && (
                       <rect
@@ -358,7 +502,7 @@ export function LiveVectorPreview({
                         fill="transparent"
                         stroke={
                           isSelected
-                            ? wireframeMode
+                            ? showLightCuttingSheet
                               ? '#047857'
                               : '#34D399'
                             : 'transparent'
@@ -371,10 +515,28 @@ export function LiveVectorPreview({
                       <path
                         key={`${entry.lineId}-${entry.wordIndex}-${idx}`}
                         d={entry.pathDataMm}
-                        fill={wireframeMode ? 'none' : '#F8FAFC'}
-                        stroke={wireframeMode ? '#000000' : isSelected ? '#34D399' : '#94A3B8'}
-                        strokeWidth={
+                        fill={
                           wireframeMode
+                            ? 'none'
+                            : isCuttingView
+                              ? isSelected
+                                ? '#D1FAE5'
+                                : '#E2E8F0'
+                              : '#F8FAFC'
+                        }
+                        stroke={
+                          wireframeMode
+                            ? '#000000'
+                            : isCuttingView
+                              ? isSelected
+                                ? '#047857'
+                                : '#0F172A'
+                              : isSelected
+                                ? '#34D399'
+                                : '#94A3B8'
+                        }
+                        strokeWidth={
+                          wireframeMode || isCuttingView
                             ? wireframeStrokeWidth
                             : Math.max(1, boardWidthMm / 1100)
                         }

@@ -1,6 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "0.1.0",
+  "version": "1.1.4",
+  "versionCode": 6,
+  "releaseNotes": "Perbaikan lag & ketikan ganda di tablet (IME + debounce + cache vektor) serta tombol cepat ke Lembar 1, 2, dst.",
   "private": true,
   "type": "module",
   "scripts": {

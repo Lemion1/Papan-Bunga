@@ -2,12 +2,18 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   DPI_PX_PER_MM,
   VECTOR_ENGINE_VERSION,
+  type AppUpdateInfoDto,
   type HealthCheckResponse,
 } from '@styro/vector-engine';
 import {
+  CLIENT_APP_VERSION,
+  CLIENT_APP_VERSION_CODE,
+  applyAppUpdate,
   clearApiBaseUrl,
+  fetchAppUpdateInfo,
   fetchHealth,
   getApiBaseUrl,
+  isAppUpdateAvailable,
   isNativeCapacitorApp,
   setApiBaseUrl,
   testServerConnection,
@@ -20,6 +26,8 @@ type FetchState =
 
 interface SystemHealthViewProps {
   onServerUrlChanged?: () => void;
+  updateInfo?: AppUpdateInfoDto | null;
+  onUpdateInfoRefreshed?: (info: AppUpdateInfoDto) => void;
 }
 
 function formatTimeId(isoString: string): string {
@@ -34,7 +42,11 @@ function formatTimeId(isoString: string): string {
   });
 }
 
-export function SystemHealthView({ onServerUrlChanged }: SystemHealthViewProps) {
+export function SystemHealthView({
+  onServerUrlChanged,
+  updateInfo: externalUpdateInfo,
+  onUpdateInfoRefreshed,
+}: SystemHealthViewProps) {
   const [healthState, setHealthState] = useState<FetchState>({ kind: 'loading' });
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [serverUrlInput, setServerUrlInput] = useState<string>(() => getApiBaseUrl());
@@ -44,8 +56,32 @@ export function SystemHealthView({ onServerUrlChanged }: SystemHealthViewProps) 
     null
   );
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [localUpdateInfo, setLocalUpdateInfo] = useState<AppUpdateInfoDto | null>(
+    externalUpdateInfo ?? null
+  );
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
+
+  const effectiveUpdateInfo = externalUpdateInfo ?? localUpdateInfo;
+  const hasNewUpdate = isAppUpdateAvailable(effectiveUpdateInfo);
 
   const isNative = isNativeCapacitorApp();
+
+  const handleCheckUpdate = useCallback(async () => {
+    setCheckingUpdate(true);
+    setUpdateCheckError(null);
+    try {
+      const info = await fetchAppUpdateInfo();
+      setLocalUpdateInfo(info);
+      onUpdateInfoRefreshed?.(info);
+    } catch (err) {
+      setUpdateCheckError(
+        err instanceof Error ? err.message : 'Gagal memeriksa pembaruan dari server.'
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [onUpdateInfoRefreshed]);
 
   const checkHealth = useCallback(async (manualTrigger = false) => {
     if (manualTrigger) {
@@ -225,6 +261,97 @@ export function SystemHealthView({ onServerUrlChanged }: SystemHealthViewProps) 
             }
           >
             {urlFeedback.text}
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="heading-update-aplikasi" className="surface-card p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 id="heading-update-aplikasi" className="text-lg font-bold">
+              Versi Aplikasi &amp; Pembaruan
+            </h2>
+            <p className="text-sm mt-0.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+              Terpasang: v{CLIENT_APP_VERSION} (Build {CLIENT_APP_VERSION_CODE})
+              {effectiveUpdateInfo
+                ? ` | Terbaru di server: v${effectiveUpdateInfo.latestVersion} (Build ${effectiveUpdateInfo.latestVersionCode})`
+                : ''}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={() => void handleCheckUpdate()}
+              className="btn-secondary px-4 py-2 text-xs sm:text-sm font-semibold"
+            >
+              {checkingUpdate ? 'Memeriksa...' : 'Cek Pembaruan'}
+            </button>
+
+            {hasNewUpdate && effectiveUpdateInfo && (!isNative || effectiveUpdateInfo.apkAvailable) && (
+              <button
+                type="button"
+                onClick={() => applyAppUpdate(effectiveUpdateInfo)}
+                className="btn-primary px-4 py-2 text-xs sm:text-sm font-bold"
+              >
+                Update Aplikasi (v{effectiveUpdateInfo.latestVersion})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {updateCheckError && (
+          <div
+            role="alert"
+            className="rounded-lg border px-3 py-2 text-sm"
+            style={{
+              backgroundColor: 'var(--status-err-bg)',
+              color: 'var(--status-err-text)',
+              borderColor: 'var(--status-err-border)',
+            }}
+          >
+            {updateCheckError}
+          </div>
+        )}
+
+        {!updateCheckError && effectiveUpdateInfo && hasNewUpdate && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border p-3.5 text-sm space-y-1"
+            style={{
+              backgroundColor: 'var(--status-warn-bg)',
+              color: 'var(--status-warn-text)',
+              borderColor: 'var(--status-warn-border)',
+            }}
+          >
+            <p className="font-bold">
+              Pembaruan v{effectiveUpdateInfo.latestVersion} tersedia
+              {effectiveUpdateInfo.apkSizeBytes
+                ? ` (${(effectiveUpdateInfo.apkSizeBytes / (1024 * 1024)).toFixed(2)} MB)`
+                : ''}
+            </p>
+            <p className="text-xs">{effectiveUpdateInfo.releaseNotes}</p>
+            {isNative && !effectiveUpdateInfo.apkAvailable && (
+              <p className="text-xs font-semibold">
+                File .apk terbaru belum dibangun di komputer server.
+              </p>
+            )}
+          </div>
+        )}
+
+        {!updateCheckError && effectiveUpdateInfo && !hasNewUpdate && (
+          <div
+            role="status"
+            className="rounded-lg border px-3 py-2 text-sm font-medium"
+            style={{
+              backgroundColor: 'var(--status-ok-bg)',
+              color: 'var(--status-ok-text)',
+              borderColor: 'var(--status-ok-border)',
+            }}
+          >
+            Aplikasi sudah menggunakan versi terbaru (v{CLIENT_APP_VERSION}).
           </div>
         )}
       </section>

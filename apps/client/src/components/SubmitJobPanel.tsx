@@ -146,8 +146,19 @@ export function SubmitJobPanel({
             Terkirim ke Antrean PC: {lastResult.job.customerName} ({lastResult.job.eventDate})
           </p>
           <p className="text-xs">
-            Dimensi {lastResult.job.boardWidthCm} x {lastResult.job.boardHeightCm} cm |{' '}
-            {lastResult.compilationSummary.pathCount} path potong tersimpan.
+            Lembaran {lastResult.job.boardWidthCm} x {lastResult.job.boardHeightCm} cm |{' '}
+            {lastResult.compilationSummary.pathCount} potongan tersimpan ({lastResult.compilationSummary.sheetCount} lembar)
+            {lastResult.compilationSummary.nested &&
+            lastResult.compilationSummary.nestingStats?.nestedBoundsMm ? (
+              <>
+                {' '}
+                | Lembar 1:{' '}
+                {(lastResult.compilationSummary.nestingStats.nestedBoundsMm.width / 10).toFixed(1)}{' '}
+                x{' '}
+                {(lastResult.compilationSummary.nestingStats.nestedBoundsMm.height / 10).toFixed(1)}{' '}
+                cm
+              </>
+            ) : null}
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <a
