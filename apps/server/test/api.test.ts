@@ -198,13 +198,36 @@ describe('@styro/server API integration', () => {
     expect(svg96Res.headers['content-disposition']).toContain('-96dpi.svg');
     expect(svg96Text).toContain('viewBox="0 0 7559.056 3779.528"');
 
-    // Unduh file G-Code .tap Beta.
+    // Unduh file G-Code .tap Beta (GET) dan pratinjau/unduh G-Code kustom (POST) + thumbnail preview SVG.
+    const previewRes = await request(app)
+      .get(`/api/jobs/${jobId}/svg?dpi=90&preview=1`)
+      .expect(200);
+    const previewText = Buffer.isBuffer(previewRes.body)
+      ? previewRes.body.toString('utf8')
+      : String(previewRes.text ?? '');
+    expect(previewText).toContain('vector-effect="non-scaling-stroke"');
+
     const tapRes = await request(app)
       .get(`/api/jobs/${jobId}/tap?mode=router&feedRate=1400&download=1`)
       .expect(200);
     expect(tapRes.headers['content-disposition']).toContain('.tap');
     expect(tapRes.text).toContain('G21');
     expect(tapRes.text).toContain('F1400');
+
+    const customTapRes = await request(app)
+      .post(`/api/jobs/${jobId}/tap`)
+      .send({
+        mode: 'hotwire',
+        feedRate: 950,
+        flattenToleranceMm: 0.2,
+        header: ['G21', 'G90', 'M3 S12000'],
+        footer: ['M5', 'M30'],
+      })
+      .expect(200);
+    expect(customTapRes.body.downloadFilename).toContain('.tap');
+    expect(customTapRes.body.tapContent).toContain('M3 S12000');
+    expect(customTapRes.body.tapContent).toContain('F950');
+    expect(customTapRes.body.tapContent).not.toContain(' Z');
 
     // Filter status ready -> tandai sudah dipotong -> filter status cut.
     const listReady = await request(app).get('/api/jobs?status=ready').expect(200);

@@ -2,8 +2,10 @@ import type {
   CreateJobRequest,
   FontCategory,
   FontDto,
+  GCodeExporterConfig,
   HealthCheckResponse,
   JobDto,
+  JobStatus,
 } from '@styro/vector-engine';
 
 const SERVER_URL_STORAGE_KEY = 'styro_server_base_url';
@@ -106,3 +108,74 @@ export async function createProductionJob(payload: CreateJobRequest): Promise<Cr
   });
   return parseJsonOrThrow<CreateJobResponse>(res);
 }
+
+export async function fetchJobs(status?: JobStatus): Promise<JobDto[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await fetch(resolveApiUrl(`/api/jobs${query}`), {
+    headers: { Accept: 'application/json' },
+  });
+  const data = await parseJsonOrThrow<{ jobs: JobDto[] }>(res);
+  return data.jobs;
+}
+
+export async function updateJobStatus(jobId: string, status: JobStatus): Promise<JobDto> {
+  const res = await fetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/status`), {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ status }),
+  });
+  const data = await parseJsonOrThrow<{ job: JobDto }>(res);
+  return data.job;
+}
+
+export async function deleteProductionJob(jobId: string): Promise<void> {
+  const res = await fetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}`), {
+    method: 'DELETE',
+  });
+  await parseJsonOrThrow<{ deletedId: string }>(res);
+}
+
+export interface GeneratedTapResponse {
+  downloadFilename: string;
+  lineCount: number;
+  tapContent: string;
+}
+
+export async function generateJobTap(
+  jobId: string,
+  config: Partial<GCodeExporterConfig>
+): Promise<GeneratedTapResponse> {
+  const res = await fetch(resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/tap`), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(config),
+  });
+  return parseJsonOrThrow<GeneratedTapResponse>(res);
+}
+
+export function getJobThumbnailUrl(jobId: string): string {
+  return resolveApiUrl(`/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1`);
+}
+
+export function triggerTextFileDownload(
+  filename: string,
+  content: string,
+  mimeType = 'text/plain;charset=utf-8'
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(objectUrl);
+}
+

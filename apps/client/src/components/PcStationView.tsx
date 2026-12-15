@@ -1,0 +1,515 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { GCodeExporterConfig, JobDto, JobStatus } from '@styro/vector-engine';
+import {
+  deleteProductionJob,
+  fetchJobs,
+  generateJobTap,
+  getJobThumbnailUrl,
+  resolveApiUrl,
+  triggerTextFileDownload,
+  updateJobStatus,
+} from '../api/clientApi';
+import {
+  GCodeSettingsPanel,
+  loadSavedGCodeConfig,
+  saveGCodeConfig,
+} from './GCodeSettingsPanel';
+import { TapPreviewModal } from './TapPreviewModal';
+
+type FilterTab = 'all' | 'ready' | 'cut';
+
+interface PcStationViewProps {
+  onNavigateToEditor: () => void;
+}
+
+interface PreviewModalState {
+  customerName: string;
+  downloadFilename: string;
+  lineCount: number;
+  tapContent: string;
+}
+
+function formatDateTimeId(isoString: string | null): string {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  return date.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function PcStationView({ onNavigateToEditor }: PcStationViewProps) {
+  const [jobs, setJobs] = useState<JobDto[]>([]);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [filterTab, setFilterTab] = useState<FilterTab>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [gcodeConfig, setGcodeConfig] = useState<GCodeExporterConfig>(loadSavedGCodeConfig);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [tapModal, setTapModal] = useState<PreviewModalState | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const loadJobs = useCallback(async (silent = false) => {
+    if (!silent) {
+      setStatus('loading');
+    }
+    setErrorMessage(null);
+    try {
+      const list = await fetchJobs();
+      setJobs(list);
+      setStatus('ready');
+      setLastSyncedAt(new Date().toISOString());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengambil antrean pekerjaan';
+      setErrorMessage(msg);
+      setStatus('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadJobs(false);
+  }, [loadJobs]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      void loadJobs(true);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, loadJobs]);
+
+  const handleUpdateGcodeConfig = (next: GCodeExporterConfig) => {
+    setGcodeConfig(next);
+    saveGCodeConfig(next);
+  };
+
+  const counts = useMemo(() => {
+    let ready = 0;
+    let cut = 0;
+    for (const job of jobs) {
+      if (job.status === 'ready') ready++;
+      else cut++;
+    }
+    return { total: jobs.length, ready, cut };
+  }, [jobs]);
+
+  const filteredJobs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return jobs.filter((job) => {
+      if (filterTab === 'ready' && job.status !== 'ready') return false;
+      if (filterTab === 'cut' && job.status !== 'cut') return false;
+      if (!q) return true;
+      return (
+        job.customerName.toLowerCase().includes(q) ||
+        job.eventDate.toLowerCase().includes(q) ||
+        job.templateKey.toLowerCase().includes(q)
+      );
+    });
+  }, [jobs, filterTab, searchQuery]);
+
+  const handleToggleStatus = async (job: JobDto) => {
+    const nextStatus: JobStatus = job.status === 'ready' ? 'cut' : 'ready';
+    setBusyJobId(job.id);
+    setActionError(null);
+    try {
+      const updated = await updateJobStatus(job.id, nextStatus);
+      setJobs((prev) => prev.map((item) => (item.id === job.id ? updated : item)));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal memperbarui status potong.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleDownloadTap = async (job: JobDto) => {
+    setBusyJobId(job.id);
+    setActionError(null);
+    try {
+      const generated = await generateJobTap(job.id, gcodeConfig);
+      triggerTextFileDownload(generated.downloadFilename, generated.tapContent);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal menghasilkan file .tap.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handlePreviewTap = async (job: JobDto) => {
+    setBusyJobId(job.id);
+    setActionError(null);
+    try {
+      const generated = await generateJobTap(job.id, gcodeConfig);
+      setTapModal({
+        customerName: job.customerName,
+        downloadFilename: generated.downloadFilename,
+        lineCount: generated.lineCount,
+        tapContent: generated.tapContent,
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal memuat pratinjau G-Code.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleDeleteJob = async (jobId: string) => {
+    setBusyJobId(jobId);
+    setActionError(null);
+    try {
+      await deleteProductionJob(jobId);
+      setJobs((prev) => prev.filter((item) => item.id !== jobId));
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal menghapus pekerjaan.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <section aria-labelledby="heading-stasiun-pc" className="surface-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div>
+            <h2 id="heading-stasiun-pc" className="text-lg font-bold">
+              Antrean Produksi Komputer CNC (/pc-station)
+            </h2>
+            <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Unduh file .svg siap potong (90 DPI untuk Inkscape lama, 96 DPI untuk Inkscape baru)
+              atau .tap G-Code Beta langsung dari komputer bengkel.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="pc-auto-refresh"
+              className="flex items-center gap-2 min-h-[44px] text-xs sm:text-sm font-medium"
+            >
+              <input
+                id="pc-auto-refresh"
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+                className="w-4 h-4"
+              />
+              <span>Auto-segarkan (30 dtk)</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => void loadJobs(false)}
+              disabled={status === 'loading'}
+              className="btn-secondary px-4 py-2 text-xs sm:text-sm font-semibold"
+            >
+              {status === 'loading' ? 'Memuat...' : 'Segarkan Antrean'}
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="flex flex-col md:flex-row md:items-end justify-between gap-3 pt-3 border-t"
+          style={{ borderColor: 'var(--border-panel)' }}
+        >
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter status antrean">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === 'all'}
+              onClick={() => setFilterTab('all')}
+              className="segment-btn px-3.5 py-2 text-xs sm:text-sm"
+            >
+              Semua ({counts.total})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === 'ready'}
+              onClick={() => setFilterTab('ready')}
+              className="segment-btn px-3.5 py-2 text-xs sm:text-sm"
+            >
+              Siap Potong ({counts.ready})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === 'cut'}
+              onClick={() => setFilterTab('cut')}
+              className="segment-btn px-3.5 py-2 text-xs sm:text-sm"
+            >
+              Sudah Dipotong ({counts.cut})
+            </button>
+          </div>
+
+          <div className="w-full md:w-72">
+            <label htmlFor="pc-search-jobs" className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+              Cari Nama Pemesan / Tanggal
+            </label>
+            <input
+              id="pc-search-jobs"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Ketik nama pemesan atau YYYY-MM-DD"
+              className="field-input text-sm"
+            />
+          </div>
+        </div>
+
+        {lastSyncedAt && (
+          <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+            Sinkronisasi terakhir: {formatDateTimeId(lastSyncedAt)}
+          </p>
+        )}
+      </section>
+
+      <GCodeSettingsPanel config={gcodeConfig} onChange={handleUpdateGcodeConfig} />
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border px-4 py-3 text-sm font-medium"
+          style={{
+            backgroundColor: 'var(--status-err-bg)',
+            color: 'var(--status-err-text)',
+            borderColor: 'var(--status-err-border)',
+          }}
+        >
+          {actionError}
+        </div>
+      )}
+
+      {status === 'loading' && jobs.length === 0 && (
+        <section className="surface-card p-6 text-center">
+          <p role="status" className="text-sm font-medium" style={{ color: 'var(--text-muted)' }}>
+            Memuat daftar antrean pekerjaan CNC dari server...
+          </p>
+        </section>
+      )}
+
+      {status === 'error' && (
+        <section
+          role="alert"
+          className="rounded-xl border p-5 space-y-3"
+          style={{
+            backgroundColor: 'var(--status-err-bg)',
+            color: 'var(--status-err-text)',
+            borderColor: 'var(--status-err-border)',
+          }}
+        >
+          <p className="font-bold text-sm">
+            Gagal terhubung ke antrean produksi ({errorMessage})
+          </p>
+          <p className="text-sm">
+            Pastikan komputer server aktif di jaringan LAN bengkel lalu coba segarkan ulang.
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadJobs(false)}
+            className="btn-secondary px-4 py-2 text-sm font-semibold"
+          >
+            Coba Lagi
+          </button>
+        </section>
+      )}
+
+      {status === 'ready' && jobs.length === 0 && (
+        <section className="surface-card p-6 space-y-3">
+          <h3 className="text-base font-bold">Belum Ada Antrean Potong</h3>
+          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+            Antrean masih kosong. Susun teks papan bunga di Editor HP atau browser lalu tekan{' '}
+            <strong>Generate &amp; Kirim ke PC</strong> agar muncul otomatis di sini.
+          </p>
+          <button
+            type="button"
+            onClick={onNavigateToEditor}
+            className="btn-primary px-4 py-2 text-sm font-bold"
+          >
+            Buka Editor Papan
+          </button>
+        </section>
+      )}
+
+      {status === 'ready' && jobs.length > 0 && filteredJobs.length === 0 && (
+        <section className="surface-card p-6 space-y-2">
+          <h3 className="text-base font-bold">Tidak Ada Pekerjaan yang Cocok</h3>
+          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+            Ubah filter status atau hapus kata kunci pencarian untuk melihat seluruh antrean.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setFilterTab('all');
+              setSearchQuery('');
+            }}
+            className="btn-secondary px-4 py-2 text-sm font-semibold"
+          >
+            Tampilkan Semua Antrean
+          </button>
+        </section>
+      )}
+
+      {filteredJobs.length > 0 && (
+        <section aria-label="Daftar kartu antrean produksi" className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          {filteredJobs.map((job) => {
+            const isBusy = busyJobId === job.id;
+            const isReady = job.status === 'ready';
+            const isConfirmingDelete = confirmDeleteId === job.id;
+
+            return (
+              <article key={job.id} className="surface-card p-4 flex flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <h3 className="text-base font-bold break-words">{job.customerName}</h3>
+                    <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+                      Acara: {job.eventDate} | Ukuran: {job.boardWidthCm} x {job.boardHeightCm} cm |{' '}
+                      {job.autoAlignOrigin ? `Origin ${job.marginMm} mm` : 'Posisi Bebas'}
+                    </p>
+                  </div>
+
+                  <span
+                    className="rounded-md px-2.5 py-1 text-xs font-bold border shrink-0"
+                    style={
+                      isReady
+                        ? {
+                            backgroundColor: 'var(--status-warn-bg)',
+                            color: 'var(--status-warn-text)',
+                            borderColor: 'var(--status-warn-border)',
+                          }
+                        : {
+                            backgroundColor: 'var(--status-ok-bg)',
+                            color: 'var(--status-ok-text)',
+                            borderColor: 'var(--status-ok-border)',
+                          }
+                    }
+                  >
+                    {isReady ? 'Siap Potong' : 'Sudah Dipotong'}
+                  </span>
+                </div>
+
+                <div
+                  className="w-full aspect-[2/1] rounded-lg border overflow-hidden flex items-center justify-center p-2"
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <img
+                    src={getJobThumbnailUrl(job.id)}
+                    width={400}
+                    height={200}
+                    alt={`Pratinjau vektor garis potong papan ${job.customerName}`}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={resolveApiUrl(job.downloadSvg90Url)}
+                    download
+                    className="btn-primary inline-flex items-center justify-center px-3.5 py-2 text-xs sm:text-sm font-bold no-underline"
+                  >
+                    Download .svg (90 DPI)
+                  </a>
+
+                  <a
+                    href={resolveApiUrl(job.downloadSvg96Url)}
+                    download
+                    className="btn-secondary inline-flex items-center justify-center px-3.5 py-2 text-xs sm:text-sm font-semibold no-underline"
+                  >
+                    Download .svg (96 DPI)
+                  </a>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleDownloadTap(job)}
+                    className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                  >
+                    {isBusy ? 'Memproses...' : 'Download .tap (Beta)'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handlePreviewTap(job)}
+                    className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                  >
+                    Pratinjau .tap
+                  </button>
+                </div>
+
+                <div
+                  className="pt-3 border-t flex flex-wrap items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--border-panel)' }}
+                >
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleToggleStatus(job)}
+                    className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                  >
+                    {isReady ? 'Tandai Sudah Dipotong' : 'Kembalikan ke Siap Potong'}
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    {!isConfirmingDelete ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteId(job.id)}
+                        className="btn-danger px-3 py-2 text-xs font-semibold"
+                      >
+                        Hapus
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteJob(job.id)}
+                          className="btn-danger px-3 py-2 text-xs font-bold"
+                        >
+                          Yakin Hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="btn-secondary px-3 py-2 text-xs font-semibold"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {job.cutAt && (
+                  <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+                    Dipotong pada: {formatDateTimeId(job.cutAt)}
+                  </p>
+                )}
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {tapModal && (
+        <TapPreviewModal
+          customerName={tapModal.customerName}
+          downloadFilename={tapModal.downloadFilename}
+          lineCount={tapModal.lineCount}
+          tapContent={tapModal.tapContent}
+          onClose={() => setTapModal(null)}
+        />
+      )}
+    </div>
+  );
+}

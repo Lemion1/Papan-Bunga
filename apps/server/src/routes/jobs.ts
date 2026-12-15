@@ -86,13 +86,82 @@ export function createJobsRouter(jobService: JobService): Router {
     try {
       const dpiQuery = req.query.dpi === '96' ? '96' : req.query.dpi === '90' ? '90' : undefined;
       const isDownload = req.query.download === '1' || req.query.download === 'true';
+      const isPreview = req.query.preview === '1' || req.query.preview === 'true';
 
       const { svgContent, downloadFilename } = jobService.getJobSvg(req.params.id, dpiQuery);
+      // Pada thumbnail kecil, garis 0.2mm di papan 2000mm nyaris tak terlihat; non-scaling-stroke menjaganya tetap tajam saat preview.
+      const outputSvg = isPreview
+        ? svgContent.replace(
+            /stroke="#000000" stroke-width="0\.2mm"/g,
+            'stroke="#0f172a" stroke-width="1.6" vector-effect="non-scaling-stroke"'
+          )
+        : svgContent;
+
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       if (isDownload) {
         res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
       }
-      res.status(200).send(svgContent);
+      res.status(200).send(outputSvg);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/:id/tap', (req, res, next) => {
+    try {
+      const isDownload = req.query.download === '1' || req.query.download === 'true';
+      const body = (req.body ?? {}) as Partial<GCodeExporterConfig>;
+      const overrides: Partial<GCodeExporterConfig> = {};
+
+      if (body.mode === 'router' || body.mode === 'hotwire') {
+        overrides.mode = body.mode;
+      }
+      if (typeof body.feedRate === 'number' && Number.isFinite(body.feedRate)) {
+        overrides.feedRate = body.feedRate;
+      }
+      if (typeof body.plungeRate === 'number' && Number.isFinite(body.plungeRate)) {
+        overrides.plungeRate = body.plungeRate;
+      }
+      if (typeof body.zSafe === 'number' && Number.isFinite(body.zSafe)) {
+        overrides.zSafe = body.zSafe;
+      }
+      if (typeof body.zCut === 'number' && Number.isFinite(body.zCut)) {
+        overrides.zCut = body.zCut;
+      }
+      if (
+        typeof body.flattenToleranceMm === 'number' &&
+        Number.isFinite(body.flattenToleranceMm)
+      ) {
+        overrides.flattenToleranceMm = body.flattenToleranceMm;
+      }
+      if (typeof body.flipY === 'boolean') {
+        overrides.flipY = body.flipY;
+      }
+      if (Array.isArray(body.header)) {
+        overrides.header = body.header
+          .map((line) => String(line).trim())
+          .filter((line) => line.length > 0);
+      }
+      if (Array.isArray(body.footer)) {
+        overrides.footer = body.footer
+          .map((line) => String(line).trim())
+          .filter((line) => line.length > 0);
+      }
+
+      const { tapContent, downloadFilename } = jobService.getJobTap(req.params.id, overrides);
+
+      if (isDownload) {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+        res.status(200).send(tapContent);
+        return;
+      }
+
+      res.status(200).json({
+        downloadFilename,
+        lineCount: tapContent.split('\n').filter((l) => l.trim().length > 0).length,
+        tapContent,
+      });
     } catch (error) {
       next(error);
     }

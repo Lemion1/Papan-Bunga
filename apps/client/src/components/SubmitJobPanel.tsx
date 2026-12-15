@@ -9,6 +9,7 @@ import {
 interface SubmitJobPanelProps {
   design: BoardDesignSpec;
   templateKey: TemplateKey;
+  onOpenPcStation: () => void;
 }
 
 function getTodayIsoDate(): string {
@@ -19,7 +20,11 @@ function getTodayIsoDate(): string {
   return `${year}-${month}-${day}`;
 }
 
-export function SubmitJobPanel({ design, templateKey }: SubmitJobPanelProps) {
+export function SubmitJobPanel({
+  design,
+  templateKey,
+  onOpenPcStation,
+}: SubmitJobPanelProps) {
   const [customerName, setCustomerName] = useState<string>('');
   const [eventDate, setEventDate] = useState<string>(getTodayIsoDate);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -159,6 +164,13 @@ export function SubmitJobPanel({ design, templateKey }: SubmitJobPanelProps) {
             >
               Unduh .svg (96 DPI)
             </a>
+            <button
+              type="button"
+              onClick={onOpenPcStation}
+              className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+            >
+              Lihat Antrean PC
+            </button>
           </div>
         </div>
       )}
