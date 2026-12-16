@@ -855,4 +855,56 @@ describe('@styro/vector-engine core rules', () => {
     expect(defaultTap).not.toContain('N00000 F500');
     expect(defaultTap).not.toContain('M3 S300');
   });
+
+  it('menjaga teks berspasi tetap rapat secara visual seperti tanpa spasi namun tanpa bridge antar kata', () => {
+    const sharedBridge = {
+      thicknessMm: 4,
+      lengthMm: 6,
+      positionMode: 'bottom' as const,
+      verticalRatioPercent: 10,
+      overlapMm: 1.2,
+    };
+
+    const joinedNoSpace = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'ns-1',
+          text: 'ABOB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          targetWidthCm: 80,
+          bridge: sharedBridge,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    const splitWithSpace = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'ws-1',
+          text: 'AB OB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          targetWidthCm: 80,
+          bridge: sharedBridge,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    expect(joinedNoSpace.paths).toHaveLength(1);
+    expect(joinedNoSpace.contentBoundsMm!.width).toBeCloseTo(800, 0);
+
+    // Dengan spasi, tetap 2 potongan terpisah (tanpa bridge antara 'B' dan 'O'),
+    // namun lebar total dan jarak antar kata tetap rapat (6 mm), bukan celah spasi lebar.
+    expect(splitWithSpace.paths).toHaveLength(2);
+    expect(splitWithSpace.contentBoundsMm!.width).toBeCloseTo(800, 0);
+
+    const [word1, word2] = splitWithSpace.paths;
+    const interWordGapMm = word2!.boundsMm.x - (word1!.boundsMm.x + word1!.boundsMm.width);
+    expect(interWordGapMm).toBeCloseTo(6, 0.5);
+  });
 });

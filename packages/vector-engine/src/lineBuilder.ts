@@ -13,7 +13,6 @@ import type { BoundingBoxMm, BridgeConfig, CompiledPathEntry, TextLineSpec } fro
 interface PlacedGlyphRecord {
   item: paper.PathItem;
   wordIndex: number;
-  spaceGapBeforeMm: number;
   centerX: number;
   arcAnchor: paper.Point;
   tangentAngleDeg: number;
@@ -286,20 +285,15 @@ export function buildTextLineItems(
   let cursorX = 0;
   let wordIndex = 0;
   let hasGlyphInCurrentWord = false;
-  let pendingSpaceGapMm = 0;
   let prevGlyph: opentype.Glyph | null = null;
 
   for (const ch of chars) {
     if (/\s/.test(ch)) {
-      const spaceGlyph = loadedFont.font.charToGlyph(' ');
-      const spaceAdvMm = ((spaceGlyph.advanceWidth || loadedFont.unitsPerEm * 0.32) * unitScale);
-      // Pertahankan lebar spasi antar kata meskipun letterSpacing bernilai negatif pada mode Weld Script.
-      const effectiveSpaceMm = Math.max(
-        spaceAdvMm * 0.55,
-        spaceAdvMm + Math.max(0, lineSpec.letterSpacingMm * 0.5)
-      );
-      cursorX += effectiveSpaceMm;
-      pendingSpaceGapMm += effectiveSpaceMm;
+      // Spasi hanya memisahkan wordIndex (tanpa balok bridge antar kata),
+      // namun jarak visual tetap rapat sejajar huruf (tidak menyisipkan celah spasi lebar).
+      if (lineSpec.joinMode === 'weld' && lineSpec.letterSpacingMm < 0 && hasGlyphInCurrentWord) {
+        cursorX += Math.max(2, Math.abs(lineSpec.letterSpacingMm) + 2);
+      }
       prevGlyph = null;
       if (hasGlyphInCurrentWord) {
         wordIndex++;
@@ -323,13 +317,11 @@ export function buildTextLineItems(
       placedGlyphs.push({
         item: glyphItem,
         wordIndex,
-        spaceGapBeforeMm: placedGlyphs.length > 0 && !hasGlyphInCurrentWord ? pendingSpaceGapMm : 0,
         centerX,
         arcAnchor: new scope.Point(centerX, 0),
         tangentAngleDeg: 0,
       });
       hasGlyphInCurrentWord = true;
-      pendingSpaceGapMm = 0;
     }
 
     const effectiveBridgeGapMm =
@@ -380,34 +372,23 @@ export function buildTextLineItems(
     const rawH = Math.max(0.1, maxBottom - minTop);
     const scaleY = targetWidthMm !== null ? targetHeightMm / rawH : 1;
 
-    let internalBridgeCount = 0;
+    const totalGapCount = Math.max(0, placedGlyphs.length - 1);
     let sumGlyphWidths = 0;
-    let sumWordSpaces = 0;
-
-    for (let i = 0; i < placedGlyphs.length; i++) {
-      const rec = placedGlyphs[i]!;
+    for (const rec of placedGlyphs) {
       sumGlyphWidths += rec.item.bounds.width;
-      if (i > 0) {
-        if (rec.wordIndex === placedGlyphs[i - 1]!.wordIndex) {
-          internalBridgeCount++;
-        } else {
-          const fallbackSpace = Math.max(targetHeightMm * 0.35, customBridgeLengthMm * 1.5);
-          sumWordSpaces += rec.spaceGapBeforeMm > 0 ? rec.spaceGapBeforeMm : fallbackSpace;
-        }
-      }
     }
 
-    let effectiveBridgeLenMm = customBridgeLengthMm;
+    let effectiveGapMm = customBridgeLengthMm;
     let letterScaleX = 1;
 
     if (targetWidthMm !== null) {
       const maxBridgeBudget = targetWidthMm * 0.8;
-      const requestedBridgeTotal = internalBridgeCount * effectiveBridgeLenMm;
-      if (internalBridgeCount > 0 && requestedBridgeTotal > maxBridgeBudget) {
-        effectiveBridgeLenMm = maxBridgeBudget / internalBridgeCount;
+      const requestedGapTotal = totalGapCount * effectiveGapMm;
+      if (totalGapCount > 0 && requestedGapTotal > maxBridgeBudget) {
+        effectiveGapMm = maxBridgeBudget / totalGapCount;
       }
-      const remainingForLetters = targetWidthMm - internalBridgeCount * effectiveBridgeLenMm;
-      letterScaleX = remainingForLetters / Math.max(0.1, sumGlyphWidths + sumWordSpaces);
+      const remainingForLetters = targetWidthMm - totalGapCount * effectiveGapMm;
+      letterScaleX = remainingForLetters / Math.max(0.1, sumGlyphWidths);
     }
 
     let xCursor = 0;
@@ -423,13 +404,7 @@ export function buildTextLineItems(
       }
 
       if (i > 0) {
-        if (rec.wordIndex === placedGlyphs[i - 1]!.wordIndex) {
-          xCursor += effectiveBridgeLenMm;
-        } else {
-          const fallbackSpace = Math.max(targetHeightMm * 0.35, effectiveBridgeLenMm * 1.5);
-          const rawSpace = rec.spaceGapBeforeMm > 0 ? rec.spaceGapBeforeMm : fallbackSpace;
-          xCursor += rawSpace * letterScaleX;
-        }
+        xCursor += effectiveGapMm;
       }
 
       const dx = xCursor - rec.item.bounds.left;
