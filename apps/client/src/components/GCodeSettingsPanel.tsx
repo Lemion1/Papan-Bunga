@@ -6,7 +6,7 @@ import {
 } from '@styro/vector-engine';
 import { NumberField } from './NumberField';
 
-export const GCODE_STORAGE_KEY = 'styro_gcode_settings_v2';
+export const GCODE_STORAGE_KEY = 'styro_gcode_settings_v3';
 
 export function loadSavedGCodeConfig(): GCodeExporterConfig {
   if (typeof window === 'undefined') {
@@ -113,7 +113,7 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
             Pengaturan Export .tap (Docado CNC)
           </h2>
           <p className="text-xs mt-0.5 font-mono" style={{ color: 'var(--text-muted)' }}>
-            Mode: {config.mode === 'hotwire' ? 'Kawat Panas (Docado 2-Axis)' : 'Router (Z-axis)'} | Feed:{' '}
+            Mode: {config.mode === 'router' ? 'Docado PathEdit (Siap Edit)' : 'Kawat Panas FCNC (1 Jalur)'} | Feed:{' '}
             {config.feedRate} mm/mnt | Presisi: {config.flattenToleranceMm} mm
             {config.mode === 'hotwire'
               ? ` | Daya: S${Math.round(config.hotwirePower ?? 300)}`
@@ -143,19 +143,19 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setMachineMode('hotwire')}
-                aria-pressed={config.mode === 'hotwire'}
-                className="segment-btn px-3 py-2 text-sm"
-              >
-                Kawat Panas 2-Axis / Docado (Tanpa Z)
-              </button>
-              <button
-                type="button"
                 onClick={() => setMachineMode('router')}
                 aria-pressed={config.mode === 'router'}
                 className="segment-btn px-3 py-2 text-sm"
               >
-                CNC Router (Dengan Sumbu Z)
+                Docado PathEdit (Bisa Edit, Mirror H &amp; Auto Join)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMachineMode('hotwire')}
+                aria-pressed={config.mode === 'hotwire'}
+                className="segment-btn px-3 py-2 text-sm"
+              >
+                Kawat Panas Langsung FCNC (1 Jalur, Tanpa Edit)
               </button>
             </div>
           </div>

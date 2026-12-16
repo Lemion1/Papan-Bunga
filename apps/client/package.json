@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.3.2",
-  "versionCode": 18,
-  "releaseNotes": "Kalibrasi .tap kawat panas khusus Docado (F500, M3 S300, lintasan kontinu satu jalur, penomoran N00000, kembali ke X0.00 Y0.00) serta default origin Kiri Bawah.",
+  "version": "1.3.3",
+  "versionCode": 19,
+  "releaseNotes": "Default export .tap disetel kompatibel penuh dengan DOCADO PathEdit 3.40 (menu Edit, Mirror H, Auto Join Objects, dan Export G-Code aktif).",
   "private": true,
   "type": "module",
   "scripts": {

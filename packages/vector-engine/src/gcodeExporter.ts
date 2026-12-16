@@ -6,14 +6,14 @@ import { createHeadlessPaperScope } from './paperScope.js';
 import type { BoardDesignSpec, GCodeExporter, GCodeExporterConfig } from './types.js';
 
 export const DEFAULT_GCODE_CONFIG: GCodeExporterConfig = {
-  header: ['M3 S300'],
-  footer: ['(EOF)'],
-  feedRate: 500,
+  header: ['G21', 'G90', 'G17'],
+  footer: ['M5', 'M30'],
+  feedRate: 1200,
   plungeRate: 400,
   zSafe: 5,
   zCut: -22,
   flattenToleranceMm: 0.2,
-  mode: 'hotwire',
+  mode: 'router',
   flipY: true,
   boardHeightMm: 500,
   hotwirePower: 300,
@@ -166,10 +166,13 @@ export class BasicTapGCodeExporter implements GCodeExporter {
         }
       };
 
+      const hotwireFeedRate =
+        partialConfig.feedRate !== undefined ? opts.feedRate : 500;
+
       if (partialConfig.header !== undefined) {
         const hasFeed = partialConfig.header.some((l) => /\bF\d+/i.test(l));
         if (!hasFeed) {
-          pushNumbered(`F${opts.feedRate}`);
+          pushNumbered(`F${hotwireFeedRate}`);
         }
         for (const hLine of partialConfig.header) {
           const trimmed = hLine.trim();
@@ -178,7 +181,7 @@ export class BasicTapGCodeExporter implements GCodeExporter {
           }
         }
       } else {
-        pushNumbered(`F${opts.feedRate}`);
+        pushNumbered(`F${hotwireFeedRate}`);
         if (hotwirePower > 0) {
           pushNumbered(`M3 S${hotwirePower}`);
         }

@@ -788,6 +788,7 @@ describe('@styro/vector-engine core rules', () => {
     );
 
     const tap = exportBoardToGCode(board, registry, {
+      mode: 'hotwire',
       jobTitle: 'uji-docado.tap',
     });
 
@@ -832,5 +833,26 @@ describe('@styro/vector-engine core rules', () => {
     }
     // Minimal 1 jembatan antar kata ("AB" <-> "OB") + jembatan lubang dalam ('A','B','O','B').
     expect(reverseBridgeCount).toBeGreaterThanOrEqual(4);
+  });
+
+  it('menggunakan format .tap DOCADO PathEdit 3.40 sebagai default agar menu Edit (Mirror H & Auto Join Objects) aktif', () => {
+    const board = makeBoard([
+      makeLine({
+        id: 'pe-1',
+        text: 'AB OB',
+        joinMode: 'bridge',
+        letterHeightCm: 10,
+      }),
+    ]);
+
+    const defaultTap = exportBoardToGCode(board, registry);
+    expect(defaultTap).toContain('G21');
+    expect(defaultTap).toContain('G90');
+    expect(defaultTap).toContain('G17');
+    expect(defaultTap).toContain('G0 X');
+    expect(defaultTap).toContain('M5');
+    expect(defaultTap).toContain('M30');
+    expect(defaultTap).not.toContain('N00000 F500');
+    expect(defaultTap).not.toContain('M3 S300');
   });
 });
