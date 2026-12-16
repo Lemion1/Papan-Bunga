@@ -22,6 +22,7 @@ apps/client/android/.gradle/
 apps/client/android/local.properties
 apps/client/.capacitor/
 *.apk
+!apps/server/storage/apk/styro-board-studio.apk
 *.aab
 *.keystore
 *.jks
