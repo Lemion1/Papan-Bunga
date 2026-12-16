@@ -205,6 +205,53 @@
   outline: none;
 }
 
+.file-picker-box {
+  background: var(--bg-surface-strong);
+  color: var(--text-primary);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
+  min-height: 48px;
+  padding: 0.45rem 0.7rem;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  cursor: pointer;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.file-picker-box:hover {
+  border-color: var(--focus-ring);
+  background: var(--bg-subtle);
+}
+
+.file-picker-box:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-glow);
+}
+
+.file-picker-pill {
+  background: var(--accent-soft-bg);
+  color: var(--accent-soft-text);
+  border: 1px solid var(--focus-ring);
+  border-radius: 8px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: var(--glass-specular);
+  transition: transform 80ms ease, filter 120ms ease;
+}
+
+.file-picker-box:hover .file-picker-pill {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+
 .btn-primary {
   background: var(--accent-gradient);
   color: var(--accent-text);

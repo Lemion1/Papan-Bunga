@@ -5,7 +5,7 @@ import {
   isNativeCapacitorApp,
   resolveApiUrl,
   setApiBaseUrl,
-  setWorkshopPin,
+  setWorkshopToken,
   testServerConnection,
   verifyWorkshopPin,
 } from '../api/clientApi';
@@ -41,8 +41,10 @@ export function PinLockScreen({
     setVerifying(true);
     setErrorMessage(null);
     try {
-      await verifyWorkshopPin(cleaned);
-      setWorkshopPin(cleaned);
+      const result = await verifyWorkshopPin(cleaned);
+      if (result.token) {
+        setWorkshopToken(result.token);
+      }
       setPinInput('');
       onUnlocked();
     } catch (err) {

@@ -24,7 +24,8 @@
     "typecheck": "npm run typecheck --workspace=@styro/vector-engine && npm run typecheck --workspace=@styro/server && npm run typecheck --workspace=@styro/client",
     "test": "npm run test --workspace=@styro/vector-engine && npm run test --workspace=@styro/server",
     "android:sync": "npm run build --workspace=@styro/vector-engine && npm run cap:sync --workspace=@styro/client",
-    "android:open": "npm run cap:open --workspace=@styro/client"
+    "android:open": "npm run cap:open --workspace=@styro/client",
+    "release:apk": "node scripts/release-apk.mjs"
   },
   "dependencies": {
     "express": "^4.21.2"

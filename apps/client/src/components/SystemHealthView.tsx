@@ -10,6 +10,7 @@ import {
   CLIENT_APP_VERSION_CODE,
   applyAppUpdate,
   clearApiBaseUrl,
+  downloadDatabaseBackup,
   fetchAppUpdateInfo,
   fetchHealth,
   getApiBaseUrl,
@@ -62,11 +63,34 @@ export function SystemHealthView({
   );
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
+  const [backingUp, setBackingUp] = useState<boolean>(false);
+  const [backupFeedback, setBackupFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null
+  );
 
   const effectiveUpdateInfo = externalUpdateInfo ?? localUpdateInfo;
   const hasNewUpdate = isAppUpdateAvailable(effectiveUpdateInfo);
 
   const isNative = isNativeCapacitorApp();
+
+  const handleDownloadBackup = async () => {
+    setBackingUp(true);
+    setBackupFeedback(null);
+    try {
+      const filename = await downloadDatabaseBackup();
+      setBackupFeedback({
+        kind: 'ok',
+        text: `Cadangan data berhasil diunduh (${filename}).`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengunduh cadangan data.',
+      });
+    } finally {
+      setBackingUp(false);
+    }
+  };
 
   const handleCheckUpdate = useCallback(async () => {
     setCheckingUpdate(true);
@@ -365,6 +389,49 @@ export function SystemHealthView({
             }}
           >
             Aplikasi sudah menggunakan versi terbaru (v{CLIENT_APP_VERSION}).
+          </div>
+        )}
+
+        <div
+          className="pt-3 border-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+          style={{ borderColor: 'var(--border-panel)' }}
+        >
+          <div>
+            <h3 className="text-sm font-bold">Cadangan Data Bengkel (Backup JSON)</h3>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Unduh salinan daftar font dan seluruh riwayat antrean pekerjaan untuk arsip atau
+              pindah server.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={backingUp}
+            onClick={() => void handleDownloadBackup()}
+            className="btn-secondary px-4 py-2 text-xs sm:text-sm font-semibold shrink-0"
+          >
+            {backingUp ? 'Menyiapkan...' : 'Unduh Cadangan Data'}
+          </button>
+        </div>
+
+        {backupFeedback && (
+          <div
+            role={backupFeedback.kind === 'error' ? 'alert' : 'status'}
+            className="rounded-lg border px-3 py-2 text-xs font-medium"
+            style={
+              backupFeedback.kind === 'ok'
+                ? {
+                    backgroundColor: 'var(--status-ok-bg)',
+                    color: 'var(--status-ok-text)',
+                    borderColor: 'var(--status-ok-border)',
+                  }
+                : {
+                    backgroundColor: 'var(--status-err-bg)',
+                    color: 'var(--status-err-text)',
+                    borderColor: 'var(--status-err-border)',
+                  }
+            }
+          >
+            {backupFeedback.text}
           </div>
         )}
       </section>

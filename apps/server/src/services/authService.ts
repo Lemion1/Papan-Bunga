@@ -5,11 +5,20 @@ import type { SqliteDatabase } from '../db/connection.js';
 import { HttpError } from '../httpError.js';
 
 const PIN_SETTING_KEY = 'workshop_pin_hash';
+const SESSION_SECRET_KEY = 'session_secret';
 const PIN_REGEX = /^\d{4,6}$/;
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const RATE_LIMIT_MAX_FAILED = 5;
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 interface SettingRow {
   key: string;
   value: string;
+}
+
+interface FailedAttemptRecord {
+  count: number;
+  resetAtMs: number;
 }
 
 function hashPinWithSalt(pin: string): string {
@@ -44,19 +53,44 @@ function constantTimeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(aBuf, bBuf);
 }
 
-export function extractRequestPin(req: Request): string | undefined {
+export function getClientIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+export function extractRequestAuth(req: Request): { token?: string; pin?: string } {
+  let token: string | undefined;
+  const authHeader = req.header('authorization');
+  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+    const candidate = authHeader.slice(7).trim();
+    if (candidate) {
+      token = candidate;
+    }
+  }
+  if (!token) {
+    const headerToken = req.header('x-workshop-token');
+    if (typeof headerToken === 'string' && headerToken.trim().length > 0) {
+      token = headerToken.trim();
+    }
+  }
+  if (!token && typeof req.query.token === 'string' && req.query.token.trim().length > 0) {
+    token = req.query.token.trim();
+  }
+
+  let pin: string | undefined;
   const headerPin = req.header('x-workshop-pin');
   if (typeof headerPin === 'string' && headerPin.trim().length > 0) {
-    return headerPin.trim();
+    pin = headerPin.trim();
+  } else if (typeof req.query.pin === 'string' && req.query.pin.trim().length > 0) {
+    pin = req.query.pin.trim();
   }
-  if (typeof req.query.pin === 'string' && req.query.pin.trim().length > 0) {
-    return req.query.pin.trim();
-  }
-  return undefined;
+
+  return { token, pin };
 }
 
 export class AuthService {
   private readonly db: SqliteDatabase;
+  private cachedSessionSecret: string | null = null;
+  private readonly failedAttempts = new Map<string, FailedAttemptRecord>();
 
   constructor(db: SqliteDatabase) {
     this.db = db;
@@ -75,6 +109,47 @@ export class AuthService {
       .prepare<SettingRow>('SELECT key, value FROM app_settings WHERE key = ?')
       .get(PIN_SETTING_KEY);
     return row?.value ?? null;
+  }
+
+  private getSessionSecret(): string {
+    const envSecret = process.env.SESSION_SECRET?.trim();
+    if (envSecret && envSecret.length >= 16) {
+      return envSecret;
+    }
+    if (this.cachedSessionSecret) {
+      return this.cachedSessionSecret;
+    }
+
+    const row = this.db
+      .prepare<SettingRow>('SELECT key, value FROM app_settings WHERE key = ?')
+      .get(SESSION_SECRET_KEY);
+    if (row?.value && row.value.length >= 32) {
+      this.cachedSessionSecret = row.value;
+      return row.value;
+    }
+
+    const generated = crypto.randomBytes(32).toString('hex');
+    this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?, ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      )
+      .run(SESSION_SECRET_KEY, generated);
+    this.cachedSessionSecret = generated;
+    return generated;
+  }
+
+  private getActivePinDigest(): string {
+    const envPin = this.getEnvPin();
+    if (envPin) {
+      return crypto.createHash('sha256').update(`env:${envPin}`).digest('hex').slice(0, 16);
+    }
+    const storedHash = this.getStoredPinHash();
+    if (storedHash) {
+      return crypto.createHash('sha256').update(`db:${storedHash}`).digest('hex').slice(0, 16);
+    }
+    return 'none';
   }
 
   getPinSource(): 'none' | 'env' | 'db' {
@@ -107,19 +182,118 @@ export class AuthService {
     return storedHash !== null && verifyPinHash(candidate, storedHash);
   }
 
-  getStatus(candidatePin?: string): AuthStatusResponse {
+  issueSessionToken(): string {
+    const expSec = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
+    const pinSig = this.getActivePinDigest();
+    const payload = `s1.${expSec}.${pinSig}`;
+    const hmacHex = crypto
+      .createHmac('sha256', this.getSessionSecret())
+      .update(payload)
+      .digest('hex');
+    return `${payload}.${hmacHex}`;
+  }
+
+  verifySessionToken(token?: string): boolean {
+    if (!token || !this.isPinEnabled()) {
+      return false;
+    }
+    const parts = token.split('.');
+    if (parts.length !== 4) {
+      return false;
+    }
+    const [version, expStr, pinSig, hmacHex] = parts;
+    if (version !== 's1' || !expStr || !pinSig || !hmacHex) {
+      return false;
+    }
+    const expSec = Number(expStr);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(expSec) || expSec <= nowSec) {
+      return false;
+    }
+    if (!constantTimeStringEqual(pinSig, this.getActivePinDigest())) {
+      return false;
+    }
+
+    const payload = `${version}.${expStr}.${pinSig}`;
+    const expectedHmac = crypto
+      .createHmac('sha256', this.getSessionSecret())
+      .update(payload)
+      .digest('hex');
+    return constantTimeStringEqual(hmacHex, expectedHmac);
+  }
+
+  isRequestAuthenticated(req: Request): boolean {
+    if (!this.isPinEnabled()) {
+      return true;
+    }
+    const { token, pin } = extractRequestAuth(req);
+    if (token && this.verifySessionToken(token)) {
+      return true;
+    }
+    if (pin && this.verifyPin(pin)) {
+      return true;
+    }
+    return false;
+  }
+
+  checkRateLimit(ip: string): { allowed: boolean; retryAfterSeconds: number } {
+    const entry = this.failedAttempts.get(ip);
+    if (!entry) {
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+    const now = Date.now();
+    if (now >= entry.resetAtMs) {
+      this.failedAttempts.delete(ip);
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+    if (entry.count >= RATE_LIMIT_MAX_FAILED) {
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((entry.resetAtMs - now) / 1000)),
+      };
+    }
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  recordFailedAttempt(ip: string): void {
+    const now = Date.now();
+    const existing = this.failedAttempts.get(ip);
+    if (!existing || now >= existing.resetAtMs) {
+      this.failedAttempts.set(ip, {
+        count: 1,
+        resetAtMs: now + RATE_LIMIT_WINDOW_MS,
+      });
+      return;
+    }
+    existing.count += 1;
+  }
+
+  resetAttempts(ip: string): void {
+    this.failedAttempts.delete(ip);
+  }
+
+  getStatus(auth?: { token?: string; pin?: string }): AuthStatusResponse {
     const pinSource = this.getPinSource();
     const pinEnabled = pinSource !== 'none';
+    const authenticated = !pinEnabled
+      ? true
+      : Boolean(
+          (auth?.token && this.verifySessionToken(auth.token)) ||
+            (auth?.pin && this.verifyPin(auth.pin))
+        );
     return {
       pinEnabled,
-      authenticated: pinEnabled ? this.verifyPin(candidatePin) : true,
+      authenticated,
       pinSource,
     };
   }
 
   setPin(params: { currentPin?: string; newPin: string }): AuthStatusResponse {
     if (this.getPinSource() === 'env') {
-      throw new HttpError(400, 'PIN dikunci lewat environment server (WORKSHOP_PIN) dan tidak bisa diubah dari aplikasi.');
+      throw new HttpError(
+        400,
+        'PIN dikunci lewat environment server (WORKSHOP_PIN) dan tidak bisa diubah dari aplikasi.'
+      );
     }
 
     const cleanNew = typeof params.newPin === 'string' ? params.newPin.trim() : '';
@@ -140,12 +314,15 @@ export class AuthService {
       )
       .run(PIN_SETTING_KEY, hashed);
 
-    return this.getStatus(cleanNew);
+    return this.getStatus({ pin: cleanNew });
   }
 
   disablePin(currentPin?: string): AuthStatusResponse {
     if (this.getPinSource() === 'env') {
-      throw new HttpError(400, 'PIN dikunci lewat environment server (WORKSHOP_PIN) dan tidak bisa dimatikan dari aplikasi.');
+      throw new HttpError(
+        400,
+        'PIN dikunci lewat environment server (WORKSHOP_PIN) dan tidak bisa dimatikan dari aplikasi.'
+      );
     }
 
     if (!this.isPinEnabled()) {
@@ -168,15 +345,36 @@ export function createPinAuthMiddleware(authService: AuthService) {
       return;
     }
 
-    const providedPin = extractRequestPin(req);
-    if (!authService.verifyPin(providedPin)) {
-      res.status(401).json({
-        error: 'PIN bengkel diperlukan atau salah.',
-        code: 'PIN_REQUIRED',
+    const { token, pin } = extractRequestAuth(req);
+    if (token && authService.verifySessionToken(token)) {
+      next();
+      return;
+    }
+
+    const ip = getClientIp(req);
+    const rate = authService.checkRateLimit(ip);
+    if (!rate.allowed) {
+      res.status(429).json({
+        error: `Terlalu banyak percobaan PIN salah. Coba lagi dalam ${Math.ceil(rate.retryAfterSeconds / 60)} menit.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: rate.retryAfterSeconds,
       });
       return;
     }
 
-    next();
+    if (pin && authService.verifyPin(pin)) {
+      authService.resetAttempts(ip);
+      next();
+      return;
+    }
+
+    if (pin) {
+      authService.recordFailedAttempt(ip);
+    }
+
+    res.status(401).json({
+      error: 'PIN bengkel diperlukan atau salah.',
+      code: 'PIN_REQUIRED',
+    });
   };
 }

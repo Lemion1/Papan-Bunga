@@ -332,6 +332,32 @@ export class FontService {
       throw new HttpError(400, 'Font bawaan workshop tidak dapat dihapus.');
     }
 
+    const readyJobs = this.db
+      .prepare<{ customer_name: string; design_json: string }>(
+        "SELECT customer_name, design_json FROM jobs WHERE status = 'ready'"
+      )
+      .all();
+
+    const referencingJobs: string[] = [];
+    for (const jobRow of readyJobs) {
+      try {
+        const parsed = JSON.parse(jobRow.design_json) as { lines?: Array<{ fontId?: string }> };
+        if (parsed.lines?.some((line) => line.fontId === id)) {
+          referencingJobs.push(jobRow.customer_name);
+        }
+      } catch {
+        // Lewati JSON job yang tidak bisa dibaca.
+      }
+    }
+
+    if (referencingJobs.length > 0) {
+      const previewList = referencingJobs.slice(0, 3).join(', ');
+      throw new HttpError(
+        409,
+        `Font "${row.name}" masih dipakai oleh antrean Siap Potong (${previewList}). Tandai sudah dipotong atau hapus antrean tersebut terlebih dahulu.`
+      );
+    }
+
     this.db.prepare('DELETE FROM fonts WHERE id = ?').run(id);
     const filePath = path.join(this.cfg.fontsDir, row.filename);
     fs.rmSync(filePath, { force: true });

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AppUpdateInfoDto, AuthStatusResponse, FontDto } from '@styro/vector-engine';
 import {
-  clearWorkshopPin,
+  clearWorkshopToken,
   disableWorkshopPin,
   fetchAuthStatus,
   saveWorkshopPin,
-  setWorkshopPin,
+  setWorkshopToken,
 } from '../api/clientApi';
 import { FontManagerView } from './FontManagerView';
 import { SystemHealthView } from './SystemHealthView';
@@ -78,12 +78,14 @@ export function SettingsView({
 
     setPinSaving(true);
     try {
-      const updated = await saveWorkshopPin({
+      const result = await saveWorkshopPin({
         currentPin: authStatus?.pinEnabled ? currentPin.trim() : undefined,
         newPin: newPin.trim(),
       });
-      setWorkshopPin(newPin.trim());
-      setAuthStatus(updated);
+      if (result.token) {
+        setWorkshopToken(result.token);
+      }
+      setAuthStatus(result.status);
       setCurrentPin('');
       setNewPin('');
       setPinFeedback({
@@ -106,7 +108,7 @@ export function SettingsView({
     setPinSaving(true);
     try {
       const updated = await disableWorkshopPin(disablePinInput.trim());
-      clearWorkshopPin();
+      clearWorkshopToken();
       setAuthStatus(updated);
       setDisablePinInput('');
       setPinFeedback({
@@ -204,6 +206,25 @@ export function SettingsView({
                   : 'PIN Belum Diaktifkan'}
             </span>
           </div>
+
+          {typeof window !== 'undefined' &&
+            window.location.protocol === 'https:' &&
+            authStatus &&
+            !authStatus.pinEnabled && (
+              <div
+                role="status"
+                className="rounded-lg border px-3.5 py-2.5 text-xs font-medium"
+                style={{
+                  backgroundColor: 'var(--status-warn-bg)',
+                  color: 'var(--status-warn-text)',
+                  borderColor: 'var(--status-warn-border)',
+                }}
+              >
+                Peringatan hosting publik: Aplikasi berjalan lewat HTTPS tanpa PIN aktif. Aktifkan
+                PIN di bawah (atau atur <code className="font-mono">WORKSHOP_PIN</code> di server)
+                agar antrean bengkel tidak dapat dibuka atau diubah pihak luar.
+              </div>
+            )}
 
           {pinFeedback && (
             <div

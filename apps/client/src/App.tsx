@@ -3,7 +3,7 @@ import type { AppUpdateInfoDto, BoardDesignSpec, JobDto, TextLineSpec } from '@s
 import {
   PIN_REQUIRED_EVENT,
   applyAppUpdate,
-  clearWorkshopPin,
+  clearWorkshopToken,
   fetchAppUpdateInfo,
   fetchAuthStatus,
   isAppUpdateAvailable,
@@ -101,16 +101,28 @@ function buildInitialBoardWithTextDraft(): BoardDesignSpec {
   }
 
   const defaultFontId = base.lines[0]?.fontId ?? 'builtin-playbill';
+  const lines: TextLineSpec[] = [];
+  for (let idx = 0; idx < savedTexts.length; idx++) {
+    const txt = savedTexts[idx]!;
+    if (idx === 0 && base.lines[0]) {
+      lines.push({ ...base.lines[0], text: txt });
+      continue;
+    }
+    const prev = lines[lines.length - 1]!;
+    const nextYMm = Math.min(
+      Math.max(40, base.heightCm * 10 - 110),
+      prev.yMm + prev.letterHeightCm * 10 + 30
+    );
+    lines.push(
+      createDefaultLine(idx + 1, defaultFontId, {
+        text: txt,
+        yMm: nextYMm,
+      })
+    );
+  }
   return {
     ...base,
-    lines: savedTexts.map((txt, idx) =>
-      idx === 0 && base.lines[0]
-        ? { ...base.lines[0], text: txt }
-        : createDefaultLine(idx + 1, defaultFontId, {
-            text: txt,
-            yMm: Math.min(base.heightCm * 10 - 120, 80 + idx * 130),
-          })
-    ),
+    lines,
   };
 }
 
@@ -342,8 +354,15 @@ export function App() {
 
   const handleAddLine = () => {
     const defaultFontId = fonts[0]?.id ?? 'builtin-playbill';
+    const lastLine = design.lines[design.lines.length - 1];
+    const nextYMm = lastLine
+      ? Math.min(
+          Math.max(40, design.heightCm * 10 - 110),
+          lastLine.yMm + lastLine.letterHeightCm * 10 + 30
+        )
+      : 50;
     const nextLine = createDefaultLine(design.lines.length + 1, defaultFontId, {
-      yMm: Math.min(design.heightCm * 10 - 120, 80 + design.lines.length * 130),
+      yMm: nextYMm,
     });
     setDesign((prev) => ({
       ...prev,
@@ -709,7 +728,7 @@ export function App() {
               void checkAppUpdate();
             }}
             onLockNow={() => {
-              clearWorkshopPin();
+              clearWorkshopToken();
               setPinLocked(true);
             }}
           />

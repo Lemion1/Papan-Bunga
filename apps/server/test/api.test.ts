@@ -382,44 +382,182 @@ describe('@styro/server API integration', () => {
       .expect(200);
     expect(setPinRes.body.status.pinEnabled).toBe(true);
     expect(setPinRes.body.status.pinSource).toBe('db');
+    expect(typeof setPinRes.body.token).toBe('string');
 
-    // /api/health & /api/app/version tetap terbuka; /api/jobs & /api/fonts wajib PIN.
-    await request(app).get('/api/health').expect(200);
+    // /api/health menyembunyikan path & URL saat belum login; /api/jobs & /api/fonts wajib PIN/token.
+    const unauthHealth = await request(app).get('/api/health').expect(200);
+    expect(unauthHealth.body.database.path).toBe('protected');
+    expect(unauthHealth.body.networkUrls).toBeUndefined();
+
     const unauthRes = await request(app).get('/api/jobs').expect(401);
     expect(unauthRes.body.code).toBe('PIN_REQUIRED');
     await request(app).get('/api/fonts').expect(401);
     await request(app).get(`/api/jobs/${readyId}/svg?dpi=90`).expect(401);
 
-    // Verifikasi PIN salah vs benar.
+    // Verifikasi PIN salah vs benar -> terbitkan session token HMAC.
     await request(app).post('/api/auth/verify').send({ pin: '0000' }).expect(401);
-    await request(app).post('/api/auth/verify').send({ pin: '123456' }).expect(200);
+    const verifyRes = await request(app).post('/api/auth/verify').send({ pin: '123456' }).expect(200);
+    const sessionToken = verifyRes.body.token as string;
+    expect(typeof sessionToken).toBe('string');
+    expect(sessionToken.startsWith('s1.')).toBe(true);
 
-    // Akses lewat header x-workshop-pin dan query ?pin= untuk download/preview.
+    // Akses lewat Bearer session token & ?token=, serta backward-compatible x-workshop-pin.
+    const authHealth = await request(app)
+      .get('/api/health')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .expect(200);
+    expect(authHealth.body.database.path).not.toBe('protected');
+
+    await request(app)
+      .get('/api/jobs')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .expect(200);
+    await request(app).get(`/api/jobs/${readyId}/svg?dpi=90&token=${sessionToken}`).expect(200);
     await request(app).get('/api/jobs').set('x-workshop-pin', '123456').expect(200);
-    await request(app).get(`/api/jobs/${readyId}/svg?dpi=90&pin=123456`).expect(200);
+
+    // Nomor lembar di luar rentang harus ditolak 404.
+    await request(app)
+      .get(`/api/jobs/${readyId}/svg?dpi=90&sheet=99`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .expect(404);
+
+    // Ekspor backup JSON berisi font dan antrean.
+    const backupRes = await request(app)
+      .get('/api/backup/export')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .expect(200);
+    const backupParsed = JSON.parse(backupRes.text) as { fonts: unknown[]; jobs: unknown[] };
+    expect(backupParsed.fonts.length).toBeGreaterThanOrEqual(5);
+    expect(backupParsed.jobs).toHaveLength(2);
 
     // Hapus semua job berstatus 'cut' via DELETE /api/jobs/cut?olderThanDays=0.
     const purgeRes = await request(app)
       .delete('/api/jobs/cut?olderThanDays=0')
-      .set('x-workshop-pin', '123456')
+      .set('Authorization', `Bearer ${sessionToken}`)
       .expect(200);
     expect(purgeRes.body.deletedCount).toBe(1);
 
     const remainingJobs = await request(app)
       .get('/api/jobs')
-      .set('x-workshop-pin', '123456')
+      .set('Authorization', `Bearer ${sessionToken}`)
       .expect(200);
     expect(remainingJobs.body.jobs).toHaveLength(1);
     expect(remainingJobs.body.jobs[0].id).toBe(readyId);
+
+    // Mengganti PIN otomatis membatalkan token sesi lama.
+    const rotatedRes = await request(app)
+      .put('/api/auth/pin')
+      .send({ currentPin: '123456', newPin: '654321' })
+      .expect(200);
+    const newToken = rotatedRes.body.token as string;
+    await request(app).get('/api/jobs').set('Authorization', `Bearer ${sessionToken}`).expect(401);
+    await request(app).get('/api/jobs').set('Authorization', `Bearer ${newToken}`).expect(200);
 
     // Matikan PIN dan bersihkan job uji.
     await request(app).delete('/api/auth/pin').send({ currentPin: '9999' }).expect(401);
     const disableRes = await request(app)
       .delete('/api/auth/pin')
-      .send({ currentPin: '123456' })
+      .send({ currentPin: '654321' })
       .expect(200);
     expect(disableRes.body.status.pinEnabled).toBe(false);
 
     await request(app).delete(`/api/jobs/${readyId}`).expect(200);
+  });
+
+  it('membatasi brute-force PIN (429), menolak desain > 25 baris, dan melindungi font yang sedang dipakai job ready', async () => {
+    const sampleFontPath = path.join(testCfg.builtinFontsDir, 'BernardMTCondensed.ttf');
+    const uploadedFont = await request(app)
+      .post('/api/fonts')
+      .field('name', 'Font Aktif Uji')
+      .field('category', 'serif')
+      .attach('font', sampleFontPath)
+      .expect(201);
+    const customFontId = uploadedFont.body.font.id as string;
+
+    const activeJobRes = await request(app)
+      .post('/api/jobs')
+      .send({
+        customerName: 'Uji Proteksi Font',
+        eventDate: '2026-12-22',
+        design: {
+          widthCm: 100,
+          heightCm: 50,
+          autoAlignOrigin: true,
+          originMarginMm: 10,
+          dpiMode: 'inkscape_90',
+          lines: [
+            {
+              id: 'b1',
+              text: 'TES',
+              fontId: customFontId,
+              letterHeightCm: 10,
+              letterSpacingMm: 2,
+              arcAngleDeg: 0,
+              joinMode: 'normal',
+              bridge: {
+                thicknessMm: 4,
+                positionMode: 'bottom',
+                verticalRatioPercent: 10,
+                overlapMm: 1.2,
+              },
+              xMm: 20,
+              yMm: 40,
+              alignCenter: false,
+            },
+          ],
+        },
+      })
+      .expect(201);
+    const activeJobId = activeJobRes.body.job.id as string;
+
+    // Font tidak boleh dihapus selama masih dipakai job berstatus 'ready'.
+    await request(app).delete(`/api/fonts/${customFontId}`).expect(409);
+
+    // Setelah job selesai ('cut'), font boleh dihapus.
+    await request(app).patch(`/api/jobs/${activeJobId}/status`).send({ status: 'cut' }).expect(200);
+    await request(app).delete(`/api/fonts/${customFontId}`).expect(200);
+    await request(app).delete(`/api/jobs/${activeJobId}`).expect(200);
+
+    // Tolak desain > 25 baris.
+    const tooManyLines = Array.from({ length: 26 }, (_, idx) => ({
+      id: `l-${idx}`,
+      text: 'A',
+      fontId: 'builtin-playbill',
+      letterHeightCm: 10,
+      letterSpacingMm: 2,
+      arcAngleDeg: 0,
+      joinMode: 'normal',
+      bridge: { thicknessMm: 4, positionMode: 'bottom', verticalRatioPercent: 10, overlapMm: 1 },
+      xMm: 20,
+      yMm: 40,
+      alignCenter: false,
+    }));
+    await request(app)
+      .post('/api/jobs')
+      .send({
+        customerName: 'Terlalu Banyak Baris',
+        eventDate: '2026-12-22',
+        design: {
+          widthCm: 100,
+          heightCm: 50,
+          autoAlignOrigin: true,
+          originMarginMm: 10,
+          dpiMode: 'inkscape_90',
+          lines: tooManyLines,
+        },
+      })
+      .expect(400);
+
+    // Uji rate limiter 429 pada instance app terpisah.
+    const isolatedApp = createApp(db, testCfg).app;
+    await request(isolatedApp).put('/api/auth/pin').send({ newPin: '2468' }).expect(200);
+    for (let i = 0; i < 5; i++) {
+      await request(isolatedApp).post('/api/auth/verify').send({ pin: '0000' }).expect(401);
+    }
+    const lockedRes = await request(isolatedApp)
+      .post('/api/auth/verify')
+      .send({ pin: '2468' })
+      .expect(429);
+    expect(lockedRes.body.code).toBe('RATE_LIMITED');
   });
 });

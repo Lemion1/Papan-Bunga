@@ -8,6 +8,7 @@ import type { SqliteDatabase } from './db/connection.js';
 import { HttpError } from './httpError.js';
 import { createAppUpdateRouter } from './routes/appUpdate.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createBackupRouter } from './routes/backup.js';
 import { createFontsRouter } from './routes/fonts.js';
 import { createHealthRouter } from './routes/health.js';
 import { createJobsRouter } from './routes/jobs.js';
@@ -33,18 +34,59 @@ export function createApp(
   fontService.seedBuiltinFonts();
   const jobService = new JobService(db, cfg, fontService);
 
-  app.use(cors());
-  app.use(express.json({ limit: '10mb' }));
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  const allowedOriginsEnv = process.env.CORS_ALLOWED_ORIGINS?.trim();
+  if (allowedOriginsEnv) {
+    const allowedSet = new Set(
+      allowedOriginsEnv
+        .split(',')
+        .map((item) => item.trim().replace(/\/+$/, ''))
+        .filter((item) => item.length > 0)
+    );
+    allowedSet.add('http://localhost');
+    allowedSet.add('https://localhost');
+    allowedSet.add('capacitor://localhost');
+
+    app.use(
+      cors({
+        origin(origin, callback) {
+          if (!origin) {
+            callback(null, true);
+            return;
+          }
+          const normalized = origin.replace(/\/+$/, '');
+          if (allowedSet.has(normalized)) {
+            callback(null, true);
+            return;
+          }
+          callback(new HttpError(403, 'Origin tidak diizinkan oleh kebijakan CORS.'));
+        },
+      })
+    );
+  } else {
+    app.use(cors());
+  }
+
+  app.use(express.json({ limit: '1mb' }));
 
   app.use('/api/app', createAppUpdateRouter(cfg));
   app.get('/apk', (_req, res) => {
     res.redirect(302, '/api/app/apk');
   });
   app.use('/api/auth', createAuthRouter(authService));
-  app.use('/api/health', createHealthRouter(db));
+  app.use('/api/health', createHealthRouter(db, authService));
 
   app.use('/storage/fonts', pinAuth, express.static(cfg.fontsDir));
   app.use('/storage/svgs', pinAuth, express.static(cfg.svgsDir));
+  app.use('/api/backup', pinAuth, createBackupRouter(cfg, fontService, jobService));
   app.use('/api/fonts', pinAuth, createFontsRouter(fontService, cfg));
   app.use('/api/jobs', pinAuth, createJobsRouter(jobService));
 

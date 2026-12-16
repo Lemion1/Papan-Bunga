@@ -22,33 +22,36 @@ export const CLIENT_APP_BUILD_TIMESTAMP =
   typeof __APP_BUILD_TIMESTAMP__ === 'number' ? __APP_BUILD_TIMESTAMP__ : 0;
 
 const SERVER_URL_STORAGE_KEY = 'styro_server_base_url';
-const WORKSHOP_PIN_STORAGE_KEY = 'styro_workshop_pin';
+const WORKSHOP_TOKEN_STORAGE_KEY = 'styro_workshop_token';
+const LEGACY_WORKSHOP_PIN_KEY = 'styro_workshop_pin';
 export const PIN_REQUIRED_EVENT = 'styro:pin-required';
 
-export function getWorkshopPin(): string {
+export function getWorkshopToken(): string {
   if (typeof window === 'undefined') {
     return '';
   }
-  return (window.localStorage.getItem(WORKSHOP_PIN_STORAGE_KEY) ?? '').trim();
+  return (window.localStorage.getItem(WORKSHOP_TOKEN_STORAGE_KEY) ?? '').trim();
 }
 
-export function setWorkshopPin(pin: string): void {
+export function setWorkshopToken(token: string): void {
   if (typeof window === 'undefined') {
     return;
   }
-  const clean = pin.trim();
+  window.localStorage.removeItem(LEGACY_WORKSHOP_PIN_KEY);
+  const clean = token.trim();
   if (clean) {
-    window.localStorage.setItem(WORKSHOP_PIN_STORAGE_KEY, clean);
+    window.localStorage.setItem(WORKSHOP_TOKEN_STORAGE_KEY, clean);
   } else {
-    window.localStorage.removeItem(WORKSHOP_PIN_STORAGE_KEY);
+    window.localStorage.removeItem(WORKSHOP_TOKEN_STORAGE_KEY);
   }
 }
 
-export function clearWorkshopPin(): void {
+export function clearWorkshopToken(): void {
   if (typeof window === 'undefined') {
     return;
   }
-  window.localStorage.removeItem(WORKSHOP_PIN_STORAGE_KEY);
+  window.localStorage.removeItem(WORKSHOP_TOKEN_STORAGE_KEY);
+  window.localStorage.removeItem(LEGACY_WORKSHOP_PIN_KEY);
 }
 
 export function isNativeCapacitorApp(): boolean {
@@ -118,9 +121,9 @@ export function resolveApiUrl(relativePath: string): string {
 function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set('ngrok-skip-browser-warning', 'true');
-  const pin = getWorkshopPin();
-  if (pin && !headers.has('x-workshop-pin')) {
-    headers.set('x-workshop-pin', pin);
+  const token = getWorkshopToken();
+  if (token && !headers.has('authorization')) {
+    headers.set('authorization', `Bearer ${token}`);
   }
   return fetch(url, { ...init, headers });
 }
@@ -377,7 +380,9 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   return parseJsonOrThrow<AuthStatusResponse>(res);
 }
 
-export async function verifyWorkshopPin(pin: string): Promise<AuthStatusResponse> {
+export async function verifyWorkshopPin(
+  pin: string
+): Promise<{ token?: string; status: AuthStatusResponse }> {
   const res = await apiFetch(resolveApiUrl('/api/auth/verify'), {
     method: 'POST',
     headers: {
@@ -386,14 +391,18 @@ export async function verifyWorkshopPin(pin: string): Promise<AuthStatusResponse
     },
     body: JSON.stringify({ pin }),
   });
-  const data = await parseJsonOrThrow<{ ok: boolean; status: AuthStatusResponse }>(res);
-  return data.status;
+  const data = await parseJsonOrThrow<{
+    ok: boolean;
+    token?: string;
+    status: AuthStatusResponse;
+  }>(res);
+  return { token: data.token, status: data.status };
 }
 
 export async function saveWorkshopPin(params: {
   currentPin?: string;
   newPin: string;
-}): Promise<AuthStatusResponse> {
+}): Promise<{ token?: string; status: AuthStatusResponse }> {
   const res = await apiFetch(resolveApiUrl('/api/auth/pin'), {
     method: 'PUT',
     headers: {
@@ -402,8 +411,8 @@ export async function saveWorkshopPin(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = await parseJsonOrThrow<{ status: AuthStatusResponse }>(res);
-  return data.status;
+  const data = await parseJsonOrThrow<{ token?: string; status: AuthStatusResponse }>(res);
+  return { token: data.token, status: data.status };
 }
 
 export async function disableWorkshopPin(currentPin: string): Promise<AuthStatusResponse> {
@@ -430,24 +439,39 @@ export async function purgeCutJobs(olderThanDays: number): Promise<PurgeCutJobsR
   return parseJsonOrThrow<PurgeCutJobsResponse>(res);
 }
 
+export async function downloadDatabaseBackup(): Promise<string> {
+  const res = await apiFetch(resolveApiUrl('/api/backup/export'), {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    await parseJsonOrThrow<unknown>(res);
+  }
+  const jsonText = await res.text();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const filename = `styro-board-studio-backup-${dateStr}.json`;
+  triggerTextFileDownload(filename, jsonText, 'application/json;charset=utf-8');
+  return filename;
+}
+
 export function getJobThumbnailUrl(
   jobId: string,
   sheetNumber = 1,
   cacheKey?: string
 ): string {
   const vParam = cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : '';
-  const pin = getWorkshopPin();
-  const pinParam = pin ? `&pin=${encodeURIComponent(pin)}` : '';
+  const token = getWorkshopToken();
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : '';
   return resolveApiUrl(
-    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}${vParam}${pinParam}`
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}${vParam}${tokenParam}`
   );
 }
 
 export function getJobSvgDownloadUrl(jobId: string, dpi: '90' | '96', sheetNumber = 1): string {
-  const pin = getWorkshopPin();
-  const pinParam = pin ? `&pin=${encodeURIComponent(pin)}` : '';
+  const token = getWorkshopToken();
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : '';
   return resolveApiUrl(
-    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=${dpi}&download=1&sheet=${sheetNumber}${pinParam}`
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=${dpi}&download=1&sheet=${sheetNumber}${tokenParam}`
   );
 }
 

@@ -50,7 +50,7 @@ export function createEmptyBoardDesign(
   heightCm = 50
 ): BoardDesignSpec {
   const defaultFontId = fonts[0]?.id ?? 'builtin-playbill';
-  const yStart = Math.round((heightCm * 10) * 0.3);
+  const yStart = 50;
   const defaultSentenceWidthCm = Math.max(20, Math.min(150, Math.round(widthCm * 0.8)));
 
   return {

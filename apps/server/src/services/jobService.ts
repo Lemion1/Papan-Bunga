@@ -64,6 +64,9 @@ const VALID_STATUSES = new Set<JobStatus>(['ready', 'cut']);
 const VALID_JOIN_MODES = new Set(['normal', 'bridge', 'weld']);
 const VALID_BRIDGE_POS = new Set(['bottom', 'middle', 'custom']);
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_LINES_PER_BOARD = 25;
+const MAX_CHARS_PER_LINE = 120;
+const MAX_TOTAL_CHARS_PER_BOARD = 500;
 
 function slugifyForFilename(input: string): string {
   const slug = input
@@ -143,15 +146,32 @@ export class JobService {
     if (!Array.isArray(d.lines) || d.lines.length === 0) {
       throw new HttpError(400, 'Desain harus memiliki minimal 1 baris teks.');
     }
+    if (d.lines.length > MAX_LINES_PER_BOARD) {
+      throw new HttpError(400, `Jumlah maksimal baris per papan adalah ${MAX_LINES_PER_BOARD} baris.`);
+    }
 
     const registry = this.fontService.getRegistry();
     let nonEmptyLines = 0;
+    let totalCharCount = 0;
 
     const normalizedLines: TextLineSpec[] = d.lines.map((rawLine, index) => {
       if (!rawLine || typeof rawLine !== 'object') {
         throw new HttpError(400, `Baris teks ke-${index + 1} tidak valid.`);
       }
       const text = typeof rawLine.text === 'string' ? rawLine.text : '';
+      if (text.length > MAX_CHARS_PER_LINE) {
+        throw new HttpError(
+          400,
+          `Teks pada baris ke-${index + 1} terlalu panjang (maksimal ${MAX_CHARS_PER_LINE} karakter).`
+        );
+      }
+      totalCharCount += text.trim().length;
+      if (totalCharCount > MAX_TOTAL_CHARS_PER_BOARD) {
+        throw new HttpError(
+          400,
+          `Total karakter dalam satu papan melebihi batas maksimal ${MAX_TOTAL_CHARS_PER_BOARD} karakter.`
+        );
+      }
       const fontId = typeof rawLine.fontId === 'string' ? rawLine.fontId.trim() : '';
       if (!fontId || !registry.has(fontId)) {
         throw new HttpError(400, `Font "${fontId || '(kosong)'}" pada baris ke-${index + 1} tidak tersedia di server.`);
@@ -569,7 +589,17 @@ export class JobService {
           ? 'inkscape_90'
           : row.dpi_mode;
 
-    const sheetIdx = Math.max(0, Math.floor(sheetNumber) - 1);
+    const design = JSON.parse(row.design_json) as BoardDesignSpec & { sheetCount?: number };
+    const totalSheets = Math.max(1, Number(design.sheetCount ?? 1));
+    const parsedSheet = Math.floor(sheetNumber);
+    if (!Number.isFinite(parsedSheet) || parsedSheet < 1 || parsedSheet > totalSheets) {
+      throw new HttpError(
+        404,
+        `Lembar ke-${sheetNumber} tidak tersedia (total ${totalSheets} lembar).`
+      );
+    }
+
+    const sheetIdx = parsedSheet - 1;
     const dpiSuffix = dpiMode === 'inkscape_96' ? '96' : '90';
     const storedRel = sheetIdx === 0
       ? (dpiMode === 'inkscape_96' ? row.svg_96_path : row.svg_90_path)
@@ -585,7 +615,6 @@ export class JobService {
     if (fs.existsSync(fullPath)) {
       svgContent = fs.readFileSync(fullPath, 'utf8');
     } else {
-      const design = JSON.parse(row.design_json) as BoardDesignSpec;
       const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
         applyAutoAlignOrigin: design.autoAlignOrigin,
         applyNesting: design.nesting?.enabled ?? true,
@@ -612,8 +641,17 @@ export class JobService {
       throw new HttpError(404, 'Pekerjaan tidak ditemukan.');
     }
 
-    const sheetIdx = Math.max(0, Math.floor(sheetNumber) - 1);
-    const design = JSON.parse(row.design_json) as BoardDesignSpec;
+    const design = JSON.parse(row.design_json) as BoardDesignSpec & { sheetCount?: number };
+    const totalSheets = Math.max(1, Number(design.sheetCount ?? 1));
+    const parsedSheet = Math.floor(sheetNumber);
+    if (!Number.isFinite(parsedSheet) || parsedSheet < 1 || parsedSheet > totalSheets) {
+      throw new HttpError(
+        404,
+        `Lembar ke-${sheetNumber} tidak tersedia (total ${totalSheets} lembar).`
+      );
+    }
+
+    const sheetIdx = parsedSheet - 1;
     const compiled = compileBoardGeometry(design, this.fontService.getRegistry(), {
       applyAutoAlignOrigin: design.autoAlignOrigin,
       applyNesting: design.nesting?.enabled ?? true,

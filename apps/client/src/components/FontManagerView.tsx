@@ -120,9 +120,9 @@ export function FontManagerView({
         <form onSubmit={(e) => void handleUpload(e)} className="space-y-4" noValidate>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label htmlFor="font-file-input" className="block text-sm font-semibold mb-1">
+              <span className="block text-sm font-semibold mb-1">
                 Pilih File Font (.ttf atau .otf, bisa banyak)
-              </label>
+              </span>
               <input
                 ref={fileInputRef}
                 id="font-file-input"
@@ -130,11 +130,40 @@ export function FontManagerView({
                 accept=".ttf,.otf"
                 multiple
                 onChange={(e) => setSelectedFiles(Array.from(e.target.files ?? []))}
-                className="field-input text-sm"
+                className="sr-only"
               />
-              {selectedFiles.length > 0 && (
+              <label htmlFor="font-file-input" className="file-picker-box">
+                <span className="file-picker-pill">
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 16V4" />
+                    <path d="m7 9 5-5 5 5" />
+                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                  </svg>
+                  <span>Pilih File Font</span>
+                </span>
+                <span
+                  className="text-xs sm:text-sm truncate"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {selectedFiles.length === 0
+                    ? 'Belum ada file (.ttf / .otf)'
+                    : selectedFiles.length === 1
+                      ? selectedFiles[0]!.name
+                      : `${selectedFiles.length} file dipilih`}
+                </span>
+              </label>
+              {selectedFiles.length > 1 && (
                 <p className="text-xs font-mono mt-1" style={{ color: 'var(--text-muted)' }}>
-                  {selectedFiles.length} file dipilih:{' '}
                   {selectedFiles.map((f) => f.name).join(', ')}
                 </p>
               )}

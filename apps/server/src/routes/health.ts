@@ -8,16 +8,46 @@ import {
 import { serverConfig } from '../config.js';
 import type { SqliteDatabase } from '../db/connection.js';
 import { getLanServerUrls } from '../networkInfo.js';
+import type { AuthService } from '../services/authService.js';
 
 interface CountRow {
   total: number;
 }
 
-export function createHealthRouter(db: SqliteDatabase): Router {
+export function createHealthRouter(db: SqliteDatabase, authService?: AuthService): Router {
   const router = Router();
 
-  router.get('/', (_req, res) => {
+  router.get('/', (req, res) => {
     try {
+      const isProtectedUnauth =
+        Boolean(authService?.isPinEnabled()) && !authService?.isRequestAuthenticated(req);
+
+      if (isProtectedUnauth) {
+        const payload: HealthCheckResponse = {
+          status: 'ok',
+          service: '@styro/server',
+          timestamp: new Date().toISOString(),
+          uptimeSeconds: Math.floor(process.uptime()),
+          vectorEngine: {
+            version: VECTOR_ENGINE_VERSION,
+            dpiModes: DPI_PX_PER_MM,
+          },
+          database: {
+            connected: true,
+            driver: 'protected',
+            journalMode: 'protected',
+            path: 'protected',
+            tables: {
+              fontsCount: 0,
+              jobsCount: 0,
+              readyJobsCount: 0,
+            },
+          },
+        };
+        res.status(200).json(payload);
+        return;
+      }
+
       const fontsRow = db.prepare<CountRow>('SELECT COUNT(*) AS total FROM fonts').get();
       const jobsRow = db.prepare<CountRow>('SELECT COUNT(*) AS total FROM jobs').get();
       const readyJobsRow = db
