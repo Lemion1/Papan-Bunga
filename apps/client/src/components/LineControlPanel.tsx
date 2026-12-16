@@ -6,6 +6,7 @@ import type {
   TextLineSpec,
 } from '@styro/vector-engine';
 import { NumberField } from './NumberField';
+import { SafeRangeSlider } from './SafeRangeSlider';
 
 type TextCaseMode = 'none' | 'upper' | 'lower';
 
@@ -472,27 +473,24 @@ export function LineControlPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label htmlFor="line-spacing-mm" className="text-sm font-semibold">
                 Jarak Huruf / Spacing (mm)
               </label>
-              <span className="font-mono text-sm font-bold">
+              <span className="font-mono text-sm font-bold whitespace-nowrap">
                 {activeLine.letterSpacingMm > 0 ? `+${activeLine.letterSpacingMm}` : activeLine.letterSpacingMm} mm
               </span>
             </div>
-            <input
+            <SafeRangeSlider
               id="line-spacing-mm"
-              type="range"
+              ariaLabel="Jarak Huruf (mm)"
               min={-10}
               max={20}
               step={0.5}
               value={activeLine.letterSpacingMm}
-              onChange={(e) =>
-                onUpdateLine(activeLine.id, { letterSpacingMm: Number(e.target.value) })
-              }
-              className="studio-slider w-full"
+              onChange={(val) => onUpdateLine(activeLine.id, { letterSpacingMm: val })}
             />
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {activeLine.joinMode === 'weld'
@@ -502,25 +500,23 @@ export function LineControlPanel({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label htmlFor="line-arc-deg" className="text-sm font-semibold">
                 Lengkungan Teks / Arc
               </label>
-              <span className="font-mono text-sm font-bold">
+              <span className="font-mono text-sm font-bold whitespace-nowrap">
                 {activeLine.arcAngleDeg > 0 ? `+${activeLine.arcAngleDeg}` : activeLine.arcAngleDeg}°
               </span>
             </div>
-            <input
+            <SafeRangeSlider
               id="line-arc-deg"
-              type="range"
+              ariaLabel="Lengkungan Teks"
               min={-90}
               max={90}
               step={1}
+              buttonStep={5}
               value={activeLine.arcAngleDeg}
-              onChange={(e) =>
-                onUpdateLine(activeLine.id, { arcAngleDeg: Number(e.target.value) })
-              }
-              className="studio-slider w-full"
+              onChange={(val) => onUpdateLine(activeLine.id, { arcAngleDeg: val })}
             />
             <div className="grid grid-cols-3 gap-1.5">
               <button
@@ -573,69 +569,66 @@ export function LineControlPanel({
               className="rounded-lg p-3 space-y-3 mt-2"
               style={{ backgroundColor: 'var(--bg-subtle)' }}
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="bridge-thickness-mm" className="text-xs font-semibold">
                       Tebal Bridge (mm)
                     </label>
-                    <span className="font-mono text-xs font-bold">
+                    <span className="font-mono text-xs font-bold whitespace-nowrap">
                       {activeLine.bridge.thicknessMm.toFixed(1)} mm
                     </span>
                   </div>
-                  <input
+                  <SafeRangeSlider
                     id="bridge-thickness-mm"
-                    type="range"
+                    ariaLabel="Tebal Bridge (mm)"
                     min={1.5}
                     max={12}
                     step={0.5}
                     value={activeLine.bridge.thicknessMm}
-                    onChange={(e) => updateBridge({ thicknessMm: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    onChange={(val) => updateBridge({ thicknessMm: val })}
                   />
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="bridge-length-mm" className="text-xs font-semibold">
                       Panjang Bridge (mm)
                     </label>
-                    <span className="font-mono text-xs font-bold">
+                    <span className="font-mono text-xs font-bold whitespace-nowrap">
                       {activeLine.bridge.lengthMm && activeLine.bridge.lengthMm > 0
                         ? `${activeLine.bridge.lengthMm.toFixed(1)} mm`
                         : 'Otomatis'}
                     </span>
                   </div>
-                  <input
+                  <SafeRangeSlider
                     id="bridge-length-mm"
-                    type="range"
+                    ariaLabel="Panjang Bridge (mm)"
                     min={0}
                     max={40}
                     step={1}
                     value={activeLine.bridge.lengthMm ?? 0}
-                    onChange={(e) => updateBridge({ lengthMm: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    onChange={(val) => updateBridge({ lengthMm: val })}
                   />
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="bridge-overlap-mm" className="text-xs font-semibold">
                       Penetrasi Overlap (mm)
                     </label>
-                    <span className="font-mono text-xs font-bold">
+                    <span className="font-mono text-xs font-bold whitespace-nowrap">
                       {activeLine.bridge.overlapMm.toFixed(1)} mm
                     </span>
                   </div>
-                  <input
+                  <SafeRangeSlider
                     id="bridge-overlap-mm"
-                    type="range"
+                    ariaLabel="Penetrasi Overlap (mm)"
                     min={0.5}
                     max={3}
                     step={0.1}
                     value={activeLine.bridge.overlapMm}
-                    onChange={(e) => updateBridge({ overlapMm: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    onChange={(val) => updateBridge({ overlapMm: val })}
                   />
                 </div>
               </div>
@@ -658,25 +651,22 @@ export function LineControlPanel({
 
                 {activeLine.bridge.positionMode === 'custom' && (
                   <div className="pt-1">
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="bridge-ratio-pct" className="text-xs font-semibold">
                         Tinggi Posisi Bridge (0% Bawah s/d 100% Atas)
                       </label>
-                      <span className="font-mono text-xs font-bold">
+                      <span className="font-mono text-xs font-bold whitespace-nowrap">
                         {activeLine.bridge.verticalRatioPercent}%
                       </span>
                     </div>
-                    <input
+                    <SafeRangeSlider
                       id="bridge-ratio-pct"
-                      type="range"
+                      ariaLabel="Tinggi Posisi Bridge"
                       min={0}
                       max={100}
                       step={2}
                       value={activeLine.bridge.verticalRatioPercent}
-                      onChange={(e) =>
-                        updateBridge({ verticalRatioPercent: Number(e.target.value) })
-                      }
-                      className="studio-slider w-full"
+                      onChange={(val) => updateBridge({ verticalRatioPercent: val })}
                     />
                   </div>
                 )}
@@ -690,23 +680,20 @@ export function LineControlPanel({
             <label htmlFor="line-outline-offset-mm" className="text-sm font-semibold">
               Tebalkan Outline / Kompensasi Kawat (mm)
             </label>
-            <span className="font-mono text-sm font-bold">
+            <span className="font-mono text-sm font-bold whitespace-nowrap">
               {(activeLine.outlineOffsetMm ?? 0) > 0.01
                 ? `+${(activeLine.outlineOffsetMm ?? 0).toFixed(1)} mm`
                 : '0.0 mm (Asli)'}
             </span>
           </div>
-          <input
+          <SafeRangeSlider
             id="line-outline-offset-mm"
-            type="range"
+            ariaLabel="Tebalkan Outline (mm)"
             min={0}
             max={2.0}
             step={0.1}
             value={activeLine.outlineOffsetMm ?? 0}
-            onChange={(e) =>
-              onUpdateLine(activeLine.id, { outlineOffsetMm: Number(e.target.value) })
-            }
-            className="studio-slider w-full"
+            onChange={(val) => onUpdateLine(activeLine.id, { outlineOffsetMm: val })}
           />
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             Tambahkan 0.3 s/d 1.0 mm bila hasil potong kawat/router terasa terlalu kurus pada huruf kecil.

@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.2.2",
-  "versionCode": 13,
-  "releaseNotes": "Perbaiki scroll kotak pratinjau Pola Potong CNC agar bisa di-scroll penuh di PC maupun HP.",
+  "version": "1.2.3",
+  "versionCode": 14,
+  "releaseNotes": "Ganti slider dengan slider anti-salah-geser saat scroll di Android lengkap dengan tombol minus/plus.",
   "private": true,
   "type": "module",
   "scripts": {
