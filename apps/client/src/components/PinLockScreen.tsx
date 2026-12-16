@@ -68,14 +68,31 @@ export function PinLockScreen({ onUnlocked, onServerUrlUpdated }: PinLockScreenP
         aria-labelledby="heading-pin-lock"
         className="surface-card w-full max-w-md p-6 space-y-5"
       >
-        <div className="space-y-1">
-          <h1 id="heading-pin-lock" className="text-xl font-bold">
-            PIN Keamanan Bengkel
-          </h1>
-          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-            Masukkan PIN bengkel (4-6 angka) untuk mengakses Editor Papan, Antrean PC, dan koleksi
-            font.
-          </p>
+        <div className="flex items-start gap-3">
+          <span className="brand-badge" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="4" y="11" width="16" height="9" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          </span>
+          <div className="space-y-1">
+            <h1 id="heading-pin-lock" className="text-xl font-bold">
+              PIN Keamanan Bengkel
+            </h1>
+            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+              Masukkan PIN bengkel (4-6 angka) untuk mengakses Editor Papan, Antrean PC, dan
+              koleksi font.
+            </p>
+          </div>
         </div>
 
         <form onSubmit={(e) => void handleSubmitPin(e)} className="space-y-3" noValidate>

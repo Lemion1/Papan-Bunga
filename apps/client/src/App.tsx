@@ -411,23 +411,35 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header
-        className="border-b sticky top-0 z-20"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-panel)',
-        }}
-      >
+      <header className="glass-header sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight">Styro Board Studio</h1>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Perangkai huruf sterofoam papan bunga Jakarta &amp; stasiun CNC
-            </p>
+          <div className="flex items-center gap-3">
+            <span className="brand-badge" aria-hidden="true">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="3" y="4" width="18" height="14" rx="2.5" />
+                <path d="M7 13L10 9l2.5 3.5L15 9l2 4" />
+                <path d="M8 21h8" />
+              </svg>
+            </span>
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight">Styro Board Studio</h1>
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Perangkai huruf sterofoam papan bunga Jakarta &amp; stasiun CNC
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <nav aria-label="Navigasi utama" className="flex flex-wrap items-center gap-1.5">
+            <nav aria-label="Navigasi utama" className="glass-nav-tray flex flex-wrap items-center gap-1">
               <a
                 href={ROUTE_PATHS.editor}
                 onClick={handleNavClick('editor')}
@@ -676,13 +688,7 @@ export function App() {
         )}
       </main>
 
-      <footer
-        className="border-t py-3 px-4 text-xs"
-        style={{
-          borderColor: 'var(--border-panel)',
-          color: 'var(--text-muted)',
-        }}
-      >
+      <footer className="glass-footer py-3 px-4 text-xs">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>Styro Board Studio | Export SVG 1:1 mm (Inkscape 90 &amp; 96 DPI) &amp; .tap Beta</span>
           <span className="font-mono">

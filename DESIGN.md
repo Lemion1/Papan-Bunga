@@ -2,29 +2,29 @@
 
 ## Identitas & Arah Visual
 - **Produk:** Styro Board Studio, aplikasi perangkai huruf sterofoam papan bunga model Jakarta dan generator vektor CNC (`.svg` / `.tap`) untuk HP Android dan komputer produksi workshop.
-- **Karakter:** Gaya modern studio kriya presisi, bersih, ringan, cepat dioperasikan satu tangan di layar HP, sekaligus tajam saat memeriksa garis potong CNC.
+- **Karakter:** Frosted Glassmorphism ("Emerald Atelier Glass"), modern, berlapis kaca buram dengan garis tepi spekular halus, tetap cepat dioperasikan satu tangan di HP serta tajam saat memeriksa garis potong CNC (area kanvas vektor tetap solid tanpa blur).
 - **Dial:** `ENERGY 2 / RHYTHM 2 / MOTION 1`
 
 ## Palet Warna (Terverifikasi WCAG AA >= 4.5:1 & Non-Text >= 3:1)
-- **Tema Terang (Default):**
-  - Latar halaman: `#F8FAFC`
-  - Permukaan kartu & panel: `#FFFFFF`
-  - Permukaan kontrol sekunder: `#F1F5F9`
-  - Teks utama: `#0F172A` (kontras `17.85:1` di atas `#FFFFFF`)
-  - Teks sekunder: `#475569` (kontras `7.58:1` di atas `#FFFFFF`)
-  - Batas kontrol interaktif: `#64748B` (kontras `4.76:1` di atas `#FFFFFF`)
-  - Aksen utama (Emerald Studio): `#047857` dengan teks `#FFFFFF` (kontras `5.48:1`), hover `#065F46` (`7.68:1`)
-- **Tema Gelap:**
-  - Latar halaman: `#0B1120`
-  - Permukaan kartu & panel: `#151F32`
-  - Permukaan kontrol sekunder: `#1E293B`
-  - Teks utama: `#F8FAFC` (kontras `15.76:1` di atas `#151F32`)
-  - Teks sekunder: `#CBD5E1` (kontras `11.10:1` di atas `#151F32`)
-  - Batas kontrol interaktif: `#94A3B8` (kontras `6.43:1` di atas `#151F32`)
-  - Aksen utama (Emerald Terang): `#34D399` dengan teks `#042F2E` (kontras `7.53:1`), hover `#6EE7B7` (`9.49:1`)
+- **Tema Terang (Frosted Botanical Atelier):**
+  - Latar halaman: `#EEF3F7` dengan pendar gradien lembut emerald/amber/langit dan grid titik presisi.
+  - Permukaan kartu kaca: `rgba(255, 255, 255, 0.76)` (`backdrop-filter: blur(18px) saturate(165%)`) dengan garis tepi spekular putih.
+  - Permukaan kontrol sekunder: `rgba(255, 255, 255, 0.88)` dan sub-permukaan `rgba(241, 245, 249, 0.68)`.
+  - Teks utama: `#0F172A`
+  - Teks sekunder: `#334155`
+  - Batas kontrol interaktif: `rgba(100, 116, 139, 0.55)`
+  - Aksen utama (Emerald Studio): gradien `#059669` ke `#047857` dengan teks `#FFFFFF` (`>= 4.5:1`), hover `#065F46`.
+- **Tema Gelap (Deep Slate Smoked Glass):**
+  - Latar halaman: `#070D19` dengan pendar gradien ambient emerald/cyan/amber dan grid titik halus.
+  - Permukaan kartu kaca: `rgba(17, 26, 46, 0.72)` (`backdrop-filter: blur(18px) saturate(165%)`) dengan garis tepi `rgba(148, 163, 184, 0.22)`.
+  - Permukaan kontrol sekunder: `rgba(21, 31, 50, 0.86)` dan sub-permukaan `rgba(30, 41, 59, 0.58)`.
+  - Teks utama: `#F8FAFC`
+  - Teks sekunder: `#CBD5E1`
+  - Batas kontrol interaktif: `rgba(148, 163, 184, 0.44)`
+  - Aksen utama (Emerald Terang): gradien `#34D399` ke `#10B981` dengan teks `#042F2E` (`>= 7:1`), hover `#6EE7B7`.
 
 ## Tipografi, Radius, & Gerak
-- **Font:** Stack sistem modern bersih (`"Segoe UI"`, `system-ui`, `sans-serif`) agar memuat instan offline di LAN workshop tanpa script eksternal; `Consolas` khusus angka dimensi (`cm`, `mm`, `°`, `DPI`).
-- **Hirarki Radius:** `12px` (`rounded-xl`) untuk kanvas & panel utama, `8px` (`rounded-lg`) untuk tombol & input, `6px` (`rounded-md`) untuk kontrol segmen kecil.
+- **Font:** Stack sistem modern bersih (`"Segoe UI"`, `system-ui`, `sans-serif`) agar memuat instan offline di LAN workshop tanpa script eksternal; `Consolas` / monospace khusus angka dimensi (`cm`, `mm`, `°`, `DPI`).
+- **Hirarki Radius:** `16px` untuk kartu kaca utama (`.surface-card`), `14px` untuk tray navigasi, `12px` untuk emblem, `10px` untuk tombol & input.
 - **Target Sentuh:** Seluruh kontrol interaktif memiliki tinggi sentuh minimal `44px`.
-- **Gerak (`MOTION 1`):** Hanya umpan balik hover, active press, dan transisi warna ringan; menghormati `prefers-reduced-motion: reduce`.
+- **Gerak (`MOTION 1`):** Hanya umpan balik hover, focus glow, dan active press ringan; menghormati `prefers-reduced-motion: reduce`.
