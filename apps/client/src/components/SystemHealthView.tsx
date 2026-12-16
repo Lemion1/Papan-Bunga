@@ -15,6 +15,7 @@ import {
   getApiBaseUrl,
   isAppUpdateAvailable,
   isNativeCapacitorApp,
+  resolveApiUrl,
   setApiBaseUrl,
   testServerConnection,
 } from '../api/clientApi';
@@ -289,7 +290,19 @@ export function SystemHealthView({
               {checkingUpdate ? 'Memeriksa...' : 'Cek Pembaruan'}
             </button>
 
-            {hasNewUpdate && effectiveUpdateInfo && (!isNative || effectiveUpdateInfo.apkAvailable) && (
+            {!isNative &&
+              effectiveUpdateInfo?.apkAvailable &&
+              effectiveUpdateInfo.downloadApkUrl && (
+                <a
+                  href={resolveApiUrl(effectiveUpdateInfo.downloadApkUrl)}
+                  download={effectiveUpdateInfo.apkFilename ?? 'styro-board-studio.apk'}
+                  className="btn-primary inline-flex items-center px-4 py-2 text-xs sm:text-sm font-bold no-underline"
+                >
+                  Download APK (v{effectiveUpdateInfo.latestVersion})
+                </a>
+              )}
+
+            {hasNewUpdate && effectiveUpdateInfo && isNative && effectiveUpdateInfo.apkAvailable && (
               <button
                 type="button"
                 onClick={() => applyAppUpdate(effectiveUpdateInfo)}

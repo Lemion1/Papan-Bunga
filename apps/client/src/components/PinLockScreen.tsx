@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import type { AppUpdateInfoDto } from '@styro/vector-engine';
 import {
   getApiBaseUrl,
+  isNativeCapacitorApp,
+  resolveApiUrl,
   setApiBaseUrl,
   setWorkshopPin,
   testServerConnection,
@@ -8,11 +11,16 @@ import {
 } from '../api/clientApi';
 
 interface PinLockScreenProps {
+  updateInfo?: AppUpdateInfoDto | null;
   onUnlocked: () => void;
   onServerUrlUpdated: () => void;
 }
 
-export function PinLockScreen({ onUnlocked, onServerUrlUpdated }: PinLockScreenProps) {
+export function PinLockScreen({
+  updateInfo,
+  onUnlocked,
+  onServerUrlUpdated,
+}: PinLockScreenProps) {
   const [pinInput, setPinInput] = useState<string>('');
   const [verifying, setVerifying] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -149,6 +157,27 @@ export function PinLockScreen({ onUnlocked, onServerUrlUpdated }: PinLockScreenP
             {verifying ? 'Memeriksa PIN...' : 'Buka Akses Bengkel'}
           </button>
         </form>
+
+        {!isNativeCapacitorApp() && updateInfo?.apkAvailable && updateInfo.downloadApkUrl && (
+          <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--border-panel)' }}>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold">Unduh Aplikasi Android (.apk)</span>
+              <span className="font-mono" style={{ color: 'var(--text-muted)' }}>
+                v{updateInfo.latestVersion}
+                {updateInfo.apkSizeBytes
+                  ? ` | ${(updateInfo.apkSizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                  : ''}
+              </span>
+            </div>
+            <a
+              href={resolveApiUrl(updateInfo.downloadApkUrl)}
+              download={updateInfo.apkFilename ?? 'styro-board-studio.apk'}
+              className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold no-underline"
+            >
+              Download APK Android
+            </a>
+          </div>
+        )}
 
         <div className="pt-3 border-t space-y-3" style={{ borderColor: 'var(--border-panel)' }}>
           <button

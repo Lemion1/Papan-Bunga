@@ -37,6 +37,9 @@ export function createApp(
   app.use(express.json({ limit: '10mb' }));
 
   app.use('/api/app', createAppUpdateRouter(cfg));
+  app.get('/apk', (_req, res) => {
+    res.redirect(302, '/api/app/apk');
+  });
   app.use('/api/auth', createAuthRouter(authService));
   app.use('/api/health', createHealthRouter(db));
 

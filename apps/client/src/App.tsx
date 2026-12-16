@@ -8,6 +8,7 @@ import {
   fetchAuthStatus,
   isAppUpdateAvailable,
   isNativeCapacitorApp,
+  resolveApiUrl,
 } from './api/clientApi';
 import { BoardSettingsBar } from './components/BoardSettingsBar';
 import { LineControlPanel } from './components/LineControlPanel';
@@ -395,6 +396,7 @@ export function App() {
   if (pinLocked) {
     return (
       <PinLockScreen
+        updateInfo={updateInfo}
         onUnlocked={() => {
           setPinLocked(false);
           void reloadFonts();
@@ -468,6 +470,32 @@ export function App() {
                 Pengaturan{fonts.length > 0 ? ` (${fonts.length})` : ''}
               </a>
             </nav>
+
+            {!isNativeCapacitorApp() && updateInfo?.apkAvailable && updateInfo.downloadApkUrl && (
+              <a
+                href={resolveApiUrl(updateInfo.downloadApkUrl)}
+                download={updateInfo.apkFilename ?? 'styro-board-studio.apk'}
+                title={`Unduh Aplikasi Android v${updateInfo.latestVersion}`}
+                className="btn-primary inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold no-underline"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M5 20h14" />
+                </svg>
+                <span>Download APK</span>
+              </a>
+            )}
 
             <button
               type="button"
