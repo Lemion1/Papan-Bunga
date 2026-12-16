@@ -70,7 +70,6 @@ const VALID_NESTING_CORNERS = new Set<NestingStartCorner>([
   'bottom-left',
   'bottom-right',
 ]);
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_LINES_PER_BOARD = 25;
 const MAX_CHARS_PER_LINE = 120;
 const MAX_TOTAL_CHARS_PER_BOARD = 500;
@@ -384,9 +383,6 @@ export class JobService {
     }
 
     const eventDate = typeof input.eventDate === 'string' ? input.eventDate.trim() : '';
-    if (!ISO_DATE_REGEX.test(eventDate)) {
-      throw new HttpError(400, 'Tanggal acara wajib berformat YYYY-MM-DD.');
-    }
 
     const templateKey: TemplateKey =
       input.templateKey && VALID_TEMPLATES.has(input.templateKey) ? input.templateKey : 'custom';
@@ -444,9 +440,6 @@ export class JobService {
 
     const nextEventDate =
       patch.eventDate !== undefined ? patch.eventDate.trim() : existingRow.event_date;
-    if (!ISO_DATE_REGEX.test(nextEventDate)) {
-      throw new HttpError(400, 'Tanggal acara wajib berformat YYYY-MM-DD.');
-    }
 
     const nextTemplateKey: TemplateKey =
       patch.templateKey && VALID_TEMPLATES.has(patch.templateKey)
@@ -648,7 +641,7 @@ export class JobService {
 
     const dpiLabel = dpiMode === 'inkscape_96' ? '96dpi' : '90dpi';
     const sheetTag = sheetIdx > 0 ? `-lembar${sheetIdx + 1}` : '';
-    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}${sheetTag}-${dpiLabel}.svg`;
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}${sheetTag}-${dpiLabel}.svg`;
 
     return { svgContent, downloadFilename, dpiMode };
   }
@@ -680,7 +673,7 @@ export class JobService {
     });
 
     const sheetTag = sheetIdx > 0 ? `-lembar${sheetIdx + 1}` : '';
-    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}${sheetTag}.tap`;
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}${sheetTag}.tap`;
 
     const tapContent = this.gcodeExporter.exportFromSvgPaths(
       compiled.paths.filter((p) => p.sheetIndex === sheetIdx).map((p) => p.pathDataMm),

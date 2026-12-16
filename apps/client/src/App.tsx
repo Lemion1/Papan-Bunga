@@ -278,7 +278,6 @@ export function App() {
       setEditingJob({
         id: job.id,
         customerName: job.customerName,
-        eventDate: job.eventDate,
         templateKey: job.templateKey,
       });
       navigateTo('editor');
@@ -601,7 +600,7 @@ export function App() {
               >
                 <div>
                   <p className="font-bold">
-                    Mode Edit Antrean PC: {editingJob.customerName} ({editingJob.eventDate})
+                    Mode Edit Antrean PC: {editingJob.customerName}
                   </p>
                   <p className="text-xs mt-0.5">
                     Ubah teks, ukuran, atau susunan lalu tekan <strong>Simpan Perubahan ke Antrean PC</strong> di bawah.
@@ -709,7 +708,6 @@ export function App() {
                     setEditingJob({
                       id: updated.id,
                       customerName: updated.customerName,
-                      eventDate: updated.eventDate,
                       templateKey: updated.templateKey,
                     });
                   }}

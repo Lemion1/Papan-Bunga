@@ -21,7 +21,7 @@ export function initializeSchema(db: SqliteDatabase): void {
     CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY,
       customer_name TEXT NOT NULL,
-      event_date TEXT NOT NULL,
+      event_date TEXT NOT NULL DEFAULT '',
       template_key TEXT NOT NULL DEFAULT 'custom' CHECK (template_key IN ('duka_cita', 'selamat_sukses', 'happy_wedding', 'custom')),
       board_width_mm REAL NOT NULL CHECK (board_width_mm > 0),
       board_height_mm REAL NOT NULL CHECK (board_height_mm > 0),

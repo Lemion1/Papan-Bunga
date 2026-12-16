@@ -94,7 +94,6 @@ describe('@styro/server API integration', () => {
   it('membuat antrean job papan bunga, menyimpan SVG 90/96 DPI & TAP, memperbarui status potong, dan menghapus file saat delete', async () => {
     const createPayload = {
       customerName: 'Keluarga Besar PT Nusantara',
-      eventDate: '2026-12-20',
       templateKey: 'duka_cita',
       design: {
         widthCm: 200,
@@ -185,7 +184,8 @@ describe('@styro/server API integration', () => {
       : String(svg90Res.text ?? '');
     expect(svg90Res.headers['content-type']).toContain('image/svg+xml');
     expect(svg90Res.headers['content-disposition']).toContain('attachment;');
-    expect(svg90Res.headers['content-disposition']).toContain('-90dpi.svg');
+    expect(svg90Res.headers['content-disposition']).toContain('keluarga-besar-pt-nusantara-90dpi.svg');
+    expect(svg90Res.headers['content-disposition']).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(svg90Text).toContain('width="2000mm" height="1000mm"');
     expect(svg90Text).toContain('viewBox="0 0 7086.614 3543.307"');
     expect(svg90Text).toContain('stroke-width="0.2mm"');
@@ -213,7 +213,8 @@ describe('@styro/server API integration', () => {
     const tapRes = await request(app)
       .get(`/api/jobs/${jobId}/tap?mode=router&feedRate=1400&download=1`)
       .expect(200);
-    expect(tapRes.headers['content-disposition']).toContain('.tap');
+    expect(tapRes.headers['content-disposition']).toContain('keluarga-besar-pt-nusantara.tap');
+    expect(tapRes.headers['content-disposition']).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(tapRes.text).toContain('G21');
     expect(tapRes.text).toContain('F1400');
 
@@ -227,7 +228,7 @@ describe('@styro/server API integration', () => {
         footer: ['M5', 'M30'],
       })
       .expect(200);
-    expect(customTapRes.body.downloadFilename).toContain('.tap');
+    expect(customTapRes.body.downloadFilename).toBe('keluarga-besar-pt-nusantara.tap');
     expect(customTapRes.body.tapContent).toContain('M3 S12000');
     expect(customTapRes.body.tapContent).toContain('F950');
     expect(customTapRes.body.tapContent).not.toContain(' Z');

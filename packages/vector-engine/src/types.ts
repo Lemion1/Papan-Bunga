@@ -185,7 +185,7 @@ export interface FontDto {
 export interface JobDto {
   id: string;
   customerName: string;
-  eventDate: string;
+  eventDate?: string;
   templateKey: TemplateKey;
   boardWidthCm: number;
   boardHeightCm: number;
@@ -207,7 +207,7 @@ export interface JobDto {
 
 export interface CreateJobRequest {
   customerName: string;
-  eventDate: string;
+  eventDate?: string;
   templateKey?: TemplateKey;
   design: BoardDesignSpec;
 }

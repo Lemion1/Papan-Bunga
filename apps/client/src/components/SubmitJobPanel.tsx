@@ -10,7 +10,6 @@ import {
 export interface EditingJobMeta {
   id: string;
   customerName: string;
-  eventDate: string;
   templateKey: TemplateKey;
 }
 
@@ -23,14 +22,6 @@ interface SubmitJobPanelProps {
   onJobUpdated: (job: JobDto) => void;
   onCancelEdit: () => void;
   onOpenPcStation: () => void;
-}
-
-function getTodayIsoDate(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
 }
 
 export function SubmitJobPanel({
@@ -46,7 +37,6 @@ export function SubmitJobPanel({
   const [customerName, setCustomerName] = useState<string>(
     editingJob?.customerName ?? prefillCustomerName ?? ''
   );
-  const [eventDate, setEventDate] = useState<string>(editingJob?.eventDate ?? getTodayIsoDate);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CreateJobResponse | null>(null);
@@ -58,13 +48,10 @@ export function SubmitJobPanel({
     setLastUpdatedJob(null);
     if (editingJob) {
       setCustomerName(editingJob.customerName);
-      setEventDate(editingJob.eventDate);
     } else if (prefillCustomerName) {
       setCustomerName(prefillCustomerName);
-      setEventDate(getTodayIsoDate());
     } else {
       setCustomerName('');
-      setEventDate(getTodayIsoDate());
     }
   }, [editingJob?.id, prefillCustomerName]);
 
@@ -82,7 +69,6 @@ export function SubmitJobPanel({
       if (editingJob) {
         const updated = await updateProductionJob(editingJob.id, {
           customerName: customerName.trim(),
-          eventDate,
           templateKey: editingJob.templateKey,
           design,
         });
@@ -92,7 +78,6 @@ export function SubmitJobPanel({
       } else {
         const response = await createProductionJob({
           customerName: customerName.trim(),
-          eventDate,
           templateKey,
           design,
         });
@@ -121,7 +106,6 @@ export function SubmitJobPanel({
     try {
       const response = await createProductionJob({
         customerName: customerName.trim(),
-        eventDate,
         templateKey,
         design,
       });
@@ -157,36 +141,20 @@ export function SubmitJobPanel({
       </div>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3" noValidate>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-2">
-            <label htmlFor="job-customer-name" className="block text-sm font-semibold mb-1">
-              Nama Pemesan / Label Papan
-            </label>
-            <input
-              id="job-customer-name"
-              type="text"
-              required
-              maxLength={160}
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Contoh: Papan Duka Cita Kiriman PT Maju"
-              className="field-input"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="job-event-date" className="block text-sm font-semibold mb-1">
-              Tanggal Acara
-            </label>
-            <input
-              id="job-event-date"
-              type="date"
-              required
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-              className="field-input font-mono"
-            />
-          </div>
+        <div>
+          <label htmlFor="job-customer-name" className="block text-sm font-semibold mb-1">
+            Nama Pemesan / Label Papan
+          </label>
+          <input
+            id="job-customer-name"
+            type="text"
+            required
+            maxLength={160}
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            placeholder="Contoh: Papan Duka Cita Kiriman PT Maju"
+            className="field-input w-full"
+          />
         </div>
 
         {errorMessage && (
@@ -251,7 +219,7 @@ export function SubmitJobPanel({
           }}
         >
           <p className="font-bold">
-            Perubahan Tersimpan: {lastUpdatedJob.customerName} ({lastUpdatedJob.eventDate})
+            Perubahan Tersimpan: {lastUpdatedJob.customerName}
           </p>
           <p className="text-xs">
             Lembaran {lastUpdatedJob.boardWidthCm} x {lastUpdatedJob.boardHeightCm} cm |{' '}
@@ -292,7 +260,7 @@ export function SubmitJobPanel({
           }}
         >
           <p className="font-bold">
-            Terkirim ke Antrean PC: {lastResult.job.customerName} ({lastResult.job.eventDate})
+            Terkirim ke Antrean PC: {lastResult.job.customerName}
           </p>
           <p className="text-xs">
             Lembaran {lastResult.job.boardWidthCm} x {lastResult.job.boardHeightCm} cm |{' '}

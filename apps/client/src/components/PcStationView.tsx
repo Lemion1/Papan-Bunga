@@ -179,7 +179,6 @@ export function PcStationView({
       if (!q) return true;
       return (
         job.customerName.toLowerCase().includes(q) ||
-        job.eventDate.toLowerCase().includes(q) ||
         job.templateKey.toLowerCase().includes(q)
       );
     });
@@ -365,14 +364,14 @@ export function PcStationView({
 
           <div className="w-full md:w-72">
             <label htmlFor="pc-search-jobs" className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-              Cari Nama Pemesan / Tanggal
+              Cari Nama Pemesan
             </label>
             <input
               id="pc-search-jobs"
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Ketik nama pemesan atau YYYY-MM-DD"
+              placeholder="Ketik nama pemesan / label papan"
               className="field-input text-sm"
             />
           </div>
@@ -550,7 +549,7 @@ export function PcStationView({
                   <div className="space-y-0.5 min-w-0">
                     <h3 className="text-base font-bold break-words">{job.customerName}</h3>
                     <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
-                      Acara: {job.eventDate} | Lembaran: {job.boardWidthCm} x {job.boardHeightCm} cm
+                      Lembaran: {job.boardWidthCm} x {job.boardHeightCm} cm
                       {totalSheets > 1 ? ` | ${totalSheets} Lembar` : ''}
                       {' | '}
                       {job.design.nesting?.enabled !== false
