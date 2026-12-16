@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.2.1",
-  "versionCode": 12,
-  "releaseNotes": "Pembaruan tampilan antarmuka bergaya glassmorphism modern untuk tema terang dan gelap.",
+  "version": "1.2.2",
+  "versionCode": 13,
+  "releaseNotes": "Perbaiki scroll kotak pratinjau Pola Potong CNC agar bisa di-scroll penuh di PC maupun HP.",
   "private": true,
   "type": "module",
   "scripts": {

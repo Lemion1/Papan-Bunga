@@ -598,7 +598,7 @@ export function App() {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-7 lg:sticky lg:top-24">
+              <div className="lg:col-span-7 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:pr-1">
                 <LiveVectorPreview
                   design={design}
                   registry={registry}

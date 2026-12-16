@@ -395,7 +395,7 @@ export function LiveVectorPreview({
         style={{
           borderColor: 'var(--border-strong)',
           backgroundColor: showLightCuttingSheet ? '#E2E8F0' : '#0F172A',
-          maxHeight: '52vh',
+          maxHeight: zoom > 1 ? '60vh' : undefined,
         }}
       >
         {!fontsReady && (
@@ -434,7 +434,7 @@ export function LiveVectorPreview({
             <svg
               ref={svgRef}
               viewBox={`0 0 ${boardWidthMm} ${boardHeightMm}`}
-              className="w-full h-auto block select-none touch-none rounded"
+              className="w-full h-auto block select-none touch-auto rounded"
               role="img"
               aria-label={`Pratinjau papan sterofoam ukuran ${design.widthCm} kali ${design.heightCm} sentimeter`}
               style={{
@@ -491,7 +491,10 @@ export function LiveVectorPreview({
                     onPointerDown={(e) => handleLinePointerDown(e, line.id)}
                     onPointerMove={handleLinePointerMove}
                     onPointerUp={handleLinePointerUp}
-                    style={{ cursor: isCuttingView ? 'pointer' : 'grab' }}
+                    style={{
+                      cursor: isCuttingView ? 'pointer' : 'grab',
+                      touchAction: isCuttingView ? 'auto' : 'none',
+                    }}
                   >
                     {box && (
                       <rect
