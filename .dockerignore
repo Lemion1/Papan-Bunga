@@ -1,0 +1,9 @@
+    node_modules
+    **/node_modules
+    .git
+    apps/client/android
+    apps/server/data/*.db*
+    apps/server/storage/svgs/*.svg
+    *.apk
+    *.aab
+    *.log
