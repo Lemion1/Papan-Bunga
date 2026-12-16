@@ -4,6 +4,7 @@ import {
   type CuttingMachineMode,
   type GCodeExporterConfig,
 } from '@styro/vector-engine';
+import { NumberField } from './NumberField';
 
 export const GCODE_STORAGE_KEY = 'styro_gcode_settings_v1';
 
@@ -125,14 +126,12 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
               <label htmlFor="gcode-feed-rate" className="block text-xs font-semibold mb-1">
                 Feed Rate (mm/mnt)
               </label>
-              <input
+              <NumberField
                 id="gcode-feed-rate"
-                type="number"
                 min={50}
                 max={10000}
-                step={50}
                 value={config.feedRate}
-                onChange={(e) => updateField('feedRate', Number(e.target.value) || 1200)}
+                onValueChange={(val) => updateField('feedRate', val)}
                 className="field-input font-mono"
               />
             </div>
@@ -141,15 +140,13 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
               <label htmlFor="gcode-plunge-rate" className="block text-xs font-semibold mb-1">
                 Plunge Z (mm/mnt)
               </label>
-              <input
+              <NumberField
                 id="gcode-plunge-rate"
-                type="number"
                 min={50}
                 max={5000}
-                step={50}
                 disabled={config.mode === 'hotwire'}
                 value={config.plungeRate ?? 400}
-                onChange={(e) => updateField('plungeRate', Number(e.target.value) || 400)}
+                onValueChange={(val) => updateField('plungeRate', val)}
                 className="field-input font-mono"
               />
             </div>
@@ -158,13 +155,12 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
               <label htmlFor="gcode-z-safe" className="block text-xs font-semibold mb-1">
                 Z Aman (mm)
               </label>
-              <input
+              <NumberField
                 id="gcode-z-safe"
-                type="number"
-                step={1}
+                allowNegative
                 disabled={config.mode === 'hotwire'}
                 value={config.zSafe}
-                onChange={(e) => updateField('zSafe', Number(e.target.value))}
+                onValueChange={(val) => updateField('zSafe', val)}
                 className="field-input font-mono"
               />
             </div>
@@ -173,13 +169,12 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
               <label htmlFor="gcode-z-cut" className="block text-xs font-semibold mb-1">
                 Z Potong (mm)
               </label>
-              <input
+              <NumberField
                 id="gcode-z-cut"
-                type="number"
-                step={1}
+                allowNegative
                 disabled={config.mode === 'hotwire'}
                 value={config.zCut}
-                onChange={(e) => updateField('zCut', Number(e.target.value))}
+                onValueChange={(val) => updateField('zCut', val)}
                 className="field-input font-mono"
               />
             </div>
@@ -188,16 +183,12 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
               <label htmlFor="gcode-flatten-mm" className="block text-xs font-semibold mb-1">
                 Presisi Kurva (mm)
               </label>
-              <input
+              <NumberField
                 id="gcode-flatten-mm"
-                type="number"
                 min={0.05}
                 max={2}
-                step={0.05}
                 value={config.flattenToleranceMm}
-                onChange={(e) =>
-                  updateField('flattenToleranceMm', Math.max(0.05, Number(e.target.value) || 0.2))
-                }
+                onValueChange={(val) => updateField('flattenToleranceMm', val)}
                 className="field-input font-mono"
               />
             </div>

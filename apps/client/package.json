@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.1.7",
-  "versionCode": 9,
-  "releaseNotes": "Perbaiki kontras tombol aktif saat hover/klik agar warna latar tidak menyatu dengan teks.",
+  "version": "1.1.8",
+  "versionCode": 10,
+  "releaseNotes": "Perbaiki kolom input angka (lebar, panjang, margin, posisi, G-Code) agar bisa dihapus habis saat mengetik angka baru.",
   "private": true,
   "type": "module",
   "scripts": {

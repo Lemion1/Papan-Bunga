@@ -5,6 +5,7 @@ import type {
   JoinMode,
   TextLineSpec,
 } from '@styro/vector-engine';
+import { NumberField } from './NumberField';
 
 type TextCaseMode = 'none' | 'upper' | 'lower';
 
@@ -393,19 +394,12 @@ export function LineControlPanel({
                 >
                   -
                 </button>
-                <input
+                <NumberField
                   id="line-height-cm"
-                  type="number"
                   min={1}
                   max={200}
-                  step={0.5}
                   value={activeLine.letterHeightCm}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (Number.isFinite(val) && val > 0 && val <= 200) {
-                      onUpdateLine(activeLine.id, { letterHeightCm: val });
-                    }
-                  }}
+                  onValueChange={(val) => onUpdateLine(activeLine.id, { letterHeightCm: val })}
                   className="field-input font-mono"
                 />
                 <button
@@ -444,21 +438,14 @@ export function LineControlPanel({
                 >
                   -
                 </button>
-                <input
+                <NumberField
                   id="line-width-cm"
-                  type="number"
                   min={5}
                   max={1000}
-                  step={5}
                   disabled={activeLine.targetWidthCm === undefined}
-                  value={activeLine.targetWidthCm ?? ''}
+                  value={activeLine.targetWidthCm}
                   placeholder="Proporsional"
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (Number.isFinite(val) && val > 0 && val <= 1000) {
-                      onUpdateLine(activeLine.id, { targetWidthCm: val });
-                    }
-                  }}
+                  onValueChange={(val) => onUpdateLine(activeLine.id, { targetWidthCm: val })}
                   className="field-input font-mono"
                 />
                 <button
@@ -722,13 +709,12 @@ export function LineControlPanel({
               >
                 Posisi X (mm)
               </label>
-              <input
+              <NumberField
                 id="line-pos-x"
-                type="number"
-                step={10}
+                allowNegative
                 disabled={activeLine.alignCenter}
                 value={activeLine.xMm}
-                onChange={(e) => onUpdateLine(activeLine.id, { xMm: Number(e.target.value) })}
+                onValueChange={(val) => onUpdateLine(activeLine.id, { xMm: val })}
                 className="field-input font-mono"
               />
             </div>
@@ -750,12 +736,11 @@ export function LineControlPanel({
                 >
                   -
                 </button>
-                <input
+                <NumberField
                   id="line-pos-y"
-                  type="number"
-                  step={10}
+                  allowNegative
                   value={activeLine.yMm}
-                  onChange={(e) => onUpdateLine(activeLine.id, { yMm: Number(e.target.value) })}
+                  onValueChange={(val) => onUpdateLine(activeLine.id, { yMm: val })}
                   className="field-input font-mono"
                 />
                 <button

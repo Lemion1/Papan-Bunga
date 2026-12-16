@@ -5,6 +5,7 @@ import {
   type NestingConfig,
 } from '@styro/vector-engine';
 import { BOARD_SIZE_PRESETS } from '../data/boardTemplates';
+import { NumberField } from './NumberField';
 
 interface BoardSettingsBarProps {
   design: BoardDesignSpec;
@@ -17,27 +18,6 @@ export function BoardSettingsBar({
   onUpdateBoard,
   onResetCanvas,
 }: BoardSettingsBarProps) {
-  const handleWidthChange = (raw: string) => {
-    const val = Number(raw);
-    if (Number.isFinite(val) && val >= 10 && val <= 1000) {
-      onUpdateBoard({ widthCm: val });
-    }
-  };
-
-  const handleHeightChange = (raw: string) => {
-    const val = Number(raw);
-    if (Number.isFinite(val) && val >= 10 && val <= 1000) {
-      onUpdateBoard({ heightCm: val });
-    }
-  };
-
-  const handleMarginChange = (raw: string) => {
-    const val = Number(raw);
-    if (Number.isFinite(val) && val >= 0 && val <= 200) {
-      onUpdateBoard({ originMarginMm: val });
-    }
-  };
-
   const setDpiMode = (dpiMode: DpiMode) => {
     onUpdateBoard({ dpiMode });
   };
@@ -105,14 +85,12 @@ export function BoardSettingsBar({
               >
                 Panjang (cm)
               </label>
-              <input
+              <NumberField
                 id="board-width-cm"
-                type="number"
                 min={10}
                 max={1000}
-                step={5}
                 value={design.widthCm}
-                onChange={(e) => handleWidthChange(e.target.value)}
+                onValueChange={(val) => onUpdateBoard({ widthCm: val })}
                 className="field-input font-mono"
               />
             </div>
@@ -124,14 +102,12 @@ export function BoardSettingsBar({
               >
                 Lebar (cm)
               </label>
-              <input
+              <NumberField
                 id="board-height-cm"
-                type="number"
                 min={10}
                 max={1000}
-                step={5}
                 value={design.heightCm}
-                onChange={(e) => handleHeightChange(e.target.value)}
+                onValueChange={(val) => onUpdateBoard({ heightCm: val })}
                 className="field-input font-mono"
               />
             </div>
@@ -184,15 +160,13 @@ export function BoardSettingsBar({
               >
                 Margin (mm)
               </label>
-              <input
+              <NumberField
                 id="origin-margin-mm"
-                type="number"
                 min={0}
                 max={200}
-                step={1}
                 disabled={!design.autoAlignOrigin && !nesting.enabled}
                 value={design.originMarginMm}
-                onChange={(e) => handleMarginChange(e.target.value)}
+                onValueChange={(val) => onUpdateBoard({ originMarginMm: val })}
                 className="field-input font-mono"
               />
             </div>
@@ -235,16 +209,12 @@ export function BoardSettingsBar({
               <label htmlFor="nesting-gap-mm" className="block text-xs font-semibold mb-1">
                 Celah Antar Potongan (mm)
               </label>
-              <input
+              <NumberField
                 id="nesting-gap-mm"
-                type="number"
                 min={2}
                 max={30}
-                step={1}
                 value={nesting.partGapMm}
-                onChange={(e) =>
-                  updateNesting({ partGapMm: Math.max(2, Number(e.target.value) || 6) })
-                }
+                onValueChange={(val) => updateNesting({ partGapMm: val })}
                 className="field-input font-mono"
               />
             </div>
