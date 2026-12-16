@@ -1,10 +1,14 @@
 import { useDeferredValue, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  DEFAULT_NESTING_CONFIG,
   compileBoardGeometry,
   type BoardDesignSpec,
   type CompiledBoardResult,
   type FontRegistry,
+  type NestingConfig,
+  type NestingStartCorner,
 } from '@styro/vector-engine';
+import { NumberField } from './NumberField';
 
 interface LiveVectorPreviewProps {
   design: BoardDesignSpec;
@@ -14,11 +18,23 @@ interface LiveVectorPreviewProps {
   selectedLineId: string | null;
   onSelectLine: (lineId: string) => void;
   onDragLinePosition: (lineId: string, nextXMm: number, nextYMm: number) => void;
+  onUpdateNesting?: (patch: Partial<NestingConfig>) => void;
 }
 
 type PreviewPerspective = 'design' | 'cutting';
 
 const ZOOM_LEVELS = [1, 1.5, 2, 3] as const;
+
+const START_CORNER_OPTIONS: ReadonlyArray<{
+  value: NestingStartCorner;
+  label: string;
+  arrow: string;
+}> = [
+  { value: 'top-left', label: 'Kiri Atas', arrow: '↖' },
+  { value: 'top-right', label: 'Kanan Atas', arrow: '↗' },
+  { value: 'bottom-left', label: 'Kiri Bawah', arrow: '↙' },
+  { value: 'bottom-right', label: 'Kanan Bawah', arrow: '↘' },
+];
 
 interface DragSession {
   lineId: string;
@@ -39,6 +55,7 @@ export function LiveVectorPreview({
   selectedLineId,
   onSelectLine,
   onDragLinePosition,
+  onUpdateNesting,
 }: LiveVectorPreviewProps) {
   const [perspective, setPerspective] = useState<PreviewPerspective>('design');
   const [wireframeMode, setWireframeMode] = useState<boolean>(false);
@@ -205,8 +222,32 @@ export function LiveVectorPreview({
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
   }, [activeSheetPaths]);
 
+  const startCorner: NestingStartCorner =
+    design.nesting?.startCorner ?? DEFAULT_NESTING_CONFIG.startCorner ?? 'bottom-left';
+  const startOffsetXCm = Math.max(0, Number(design.nesting?.startOffsetXCm ?? 0));
+  const startOffsetYCm = Math.max(0, Number(design.nesting?.startOffsetYCm ?? 0));
+  const isRightCorner = startCorner === 'top-right' || startCorner === 'bottom-right';
+  const isBottomCorner = startCorner === 'bottom-left' || startCorner === 'bottom-right';
+  const marginMm = Math.max(0, design.originMarginMm ?? 10);
+  const maxOffsetXCm = Math.max(0, Math.floor((design.widthCm - 5) * 10) / 10);
+  const maxOffsetYCm = Math.max(0, Math.floor((design.heightCm - 5) * 10) / 10);
+  const skipXMm =
+    safeSheetIndex === 0
+      ? Math.min(startOffsetXCm * 10, Math.max(0, boardWidthMm - marginMm * 2 - 20))
+      : 0;
+  const skipYMm =
+    safeSheetIndex === 0
+      ? Math.min(startOffsetYCm * 10, Math.max(0, boardHeightMm - marginMm * 2 - 20))
+      : 0;
+  const partGapMm = design.nesting?.partGapMm ?? 6;
+  const usedTopY = activeSheetBounds ? activeSheetBounds.y : 0;
   const usedBottomY = activeSheetBounds ? activeSheetBounds.y + activeSheetBounds.height : 0;
-  const remainingHeightCm = Math.max(0, (boardHeightMm - usedBottomY) / 10);
+  const remainingHeightCm = isBottomCorner
+    ? Math.max(0, (usedTopY - marginMm) / 10)
+    : Math.max(0, (boardHeightMm - marginMm - usedBottomY) / 10);
+  const remainingLabel = isBottomCorner ? 'Sisa atas utuh' : 'Sisa bawah utuh';
+  const startAnchorX = isRightCorner ? boardWidthMm - marginMm - skipXMm : marginMm + skipXMm;
+  const startAnchorY = isBottomCorner ? boardHeightMm - marginMm - skipYMm : marginMm + skipYMm;
 
   return (
     <section
@@ -280,7 +321,7 @@ export function LiveVectorPreview({
                 : ` | Terbagi otomatis ke ${sheetCount} lembaran tanpa huruf terpotong`}
             </span>
             <span className="font-mono">
-              Sisa bawah utuh: ~{remainingHeightCm.toFixed(1)} cm
+              {remainingLabel}: ~{remainingHeightCm.toFixed(1)} cm
               {nestingStats && nestingStats.rotatedPiecesCount > 0
                 ? ` | ${nestingStats.rotatedPiecesCount} diputar 90°`
                 : ''}
@@ -322,6 +363,158 @@ export function LiveVectorPreview({
                 </button>
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {isCuttingView && nestingEnabled && onUpdateNesting && (
+        <div className="surface-card-soft rounded-xl p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Titik Mulai Potong (Sesuaikan Sterofoam Sisaan)
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Pilih sudut mulai &amp; geser jarak agar menghindari bagian sterofoam yang sudah terpakai.
+              </p>
+            </div>
+            {(startCorner !== 'bottom-left' || startOffsetXCm > 0 || startOffsetYCm > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNesting({
+                    startCorner: 'bottom-left',
+                    startOffsetXCm: 0,
+                    startOffsetYCm: 0,
+                  })
+                }
+                className="btn-secondary px-2.5 py-1 text-[11px] font-semibold min-h-[34px]"
+              >
+                Reset (0, 0)
+              </button>
+            )}
+          </div>
+
+          <div
+            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
+            role="group"
+            aria-label="Sudut mulai pemotongan"
+          >
+            {START_CORNER_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={startCorner === opt.value}
+                onClick={() => onUpdateNesting({ startCorner: opt.value })}
+                className="segment-btn px-2.5 py-1.5 text-xs font-semibold min-h-[38px] flex items-center justify-center gap-1"
+              >
+                <span>{opt.arrow}</span>
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div className="space-y-1">
+              <label
+                htmlFor="nesting-offset-x"
+                className="block font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Geser dari {isRightCorner ? 'Kanan' : 'Kiri'} (cm)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNesting({
+                      startOffsetXCm: Math.max(0, Number((startOffsetXCm - 5).toFixed(1))),
+                    })
+                  }
+                  className="btn-secondary px-2.5 py-1.5 text-xs font-bold min-h-[38px]"
+                  aria-label="Kurangi offset horizontal 5 cm"
+                >
+                  -5
+                </button>
+                <NumberField
+                  id="nesting-offset-x"
+                  min={0}
+                  max={maxOffsetXCm}
+                  step={1}
+                  value={startOffsetXCm}
+                  onValueChange={(next) =>
+                    onUpdateNesting({ startOffsetXCm: Math.max(0, Math.min(maxOffsetXCm, next)) })
+                  }
+                  className="field-input px-2.5 py-1.5 text-xs font-mono text-center min-h-[38px] w-full"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNesting({
+                      startOffsetXCm: Math.min(maxOffsetXCm, Number((startOffsetXCm + 5).toFixed(1))),
+                    })
+                  }
+                  className="btn-secondary px-2.5 py-1.5 text-xs font-bold min-h-[38px]"
+                  aria-label="Tambah offset horizontal 5 cm"
+                >
+                  +5
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="nesting-offset-y"
+                className="block font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Geser dari {isBottomCorner ? 'Bawah' : 'Atas'} (cm)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNesting({
+                      startOffsetYCm: Math.max(0, Number((startOffsetYCm - 5).toFixed(1))),
+                    })
+                  }
+                  className="btn-secondary px-2.5 py-1.5 text-xs font-bold min-h-[38px]"
+                  aria-label="Kurangi offset vertikal 5 cm"
+                >
+                  -5
+                </button>
+                <NumberField
+                  id="nesting-offset-y"
+                  min={0}
+                  max={maxOffsetYCm}
+                  step={1}
+                  value={startOffsetYCm}
+                  onValueChange={(next) =>
+                    onUpdateNesting({ startOffsetYCm: Math.max(0, Math.min(maxOffsetYCm, next)) })
+                  }
+                  className="field-input px-2.5 py-1.5 text-xs font-mono text-center min-h-[38px] w-full"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNesting({
+                      startOffsetYCm: Math.min(maxOffsetYCm, Number((startOffsetYCm + 5).toFixed(1))),
+                    })
+                  }
+                  className="btn-secondary px-2.5 py-1.5 text-xs font-bold min-h-[38px]"
+                  aria-label="Tambah offset vertikal 5 cm"
+                >
+                  +5
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {(skipXMm > 0 || skipYMm > 0) && (
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Area oranye adalah bagian terpakai/rusak di Lembar 1. Potongan berlebih otomatis
+              lanjut ke Lembar 2 utuh.
+            </p>
           )}
         </div>
       )}
@@ -442,29 +635,103 @@ export function LiveVectorPreview({
                 border: showLightCuttingSheet ? '1.5px solid #0F172A' : '1.5px solid #475569',
               }}
             >
-              {isCuttingView && usedBottomY > 0 && usedBottomY < boardHeightMm - 15 && (
+              {isCuttingView && !isBottomCorner && usedBottomY > 0 && usedBottomY + partGapMm < boardHeightMm - 15 && (
                 <>
                   <rect
                     x={0}
-                    y={usedBottomY + (design.nesting?.partGapMm ?? 6)}
+                    y={usedBottomY + partGapMm}
                     width={boardWidthMm}
-                    height={Math.max(
-                      0,
-                      boardHeightMm - usedBottomY - (design.nesting?.partGapMm ?? 6)
-                    )}
+                    height={Math.max(0, boardHeightMm - usedBottomY - partGapMm)}
                     fill="#ECFDF5"
                     opacity={0.75}
                   />
                   <line
                     x1={0}
-                    y1={usedBottomY + (design.nesting?.partGapMm ?? 6)}
+                    y1={usedBottomY + partGapMm}
                     x2={boardWidthMm}
-                    y2={usedBottomY + (design.nesting?.partGapMm ?? 6)}
+                    y2={usedBottomY + partGapMm}
                     stroke="#047857"
                     strokeWidth={Math.max(2, boardWidthMm / 650)}
                     strokeDasharray={`${boardWidthMm / 90} ${boardWidthMm / 120}`}
                   />
                 </>
+              )}
+
+              {isCuttingView && isBottomCorner && activeSheetBounds && usedTopY - partGapMm > 15 && (
+                <>
+                  <rect
+                    x={0}
+                    y={0}
+                    width={boardWidthMm}
+                    height={Math.max(0, usedTopY - partGapMm)}
+                    fill="#ECFDF5"
+                    opacity={0.75}
+                  />
+                  <line
+                    x1={0}
+                    y1={usedTopY - partGapMm}
+                    x2={boardWidthMm}
+                    y2={usedTopY - partGapMm}
+                    stroke="#047857"
+                    strokeWidth={Math.max(2, boardWidthMm / 650)}
+                    strokeDasharray={`${boardWidthMm / 90} ${boardWidthMm / 120}`}
+                  />
+                </>
+              )}
+
+              {isCuttingView && safeSheetIndex === 0 && skipXMm > 0 && (
+                <>
+                  <rect
+                    x={isRightCorner ? boardWidthMm - marginMm - skipXMm : 0}
+                    y={0}
+                    width={marginMm + skipXMm}
+                    height={boardHeightMm}
+                    fill="#F59E0B"
+                    opacity={0.18}
+                  />
+                  <line
+                    x1={isRightCorner ? boardWidthMm - marginMm - skipXMm : marginMm + skipXMm}
+                    y1={0}
+                    x2={isRightCorner ? boardWidthMm - marginMm - skipXMm : marginMm + skipXMm}
+                    y2={boardHeightMm}
+                    stroke="#D97706"
+                    strokeWidth={Math.max(2, boardWidthMm / 650)}
+                    strokeDasharray={`${boardWidthMm / 90} ${boardWidthMm / 120}`}
+                  />
+                </>
+              )}
+
+              {isCuttingView && safeSheetIndex === 0 && skipYMm > 0 && (
+                <>
+                  <rect
+                    x={0}
+                    y={isBottomCorner ? boardHeightMm - marginMm - skipYMm : 0}
+                    width={boardWidthMm}
+                    height={marginMm + skipYMm}
+                    fill="#F59E0B"
+                    opacity={0.18}
+                  />
+                  <line
+                    x1={0}
+                    y1={isBottomCorner ? boardHeightMm - marginMm - skipYMm : marginMm + skipYMm}
+                    x2={boardWidthMm}
+                    y2={isBottomCorner ? boardHeightMm - marginMm - skipYMm : marginMm + skipYMm}
+                    stroke="#D97706"
+                    strokeWidth={Math.max(2, boardWidthMm / 650)}
+                    strokeDasharray={`${boardWidthMm / 90} ${boardWidthMm / 120}`}
+                  />
+                </>
+              )}
+
+              {isCuttingView && nestingEnabled && safeSheetIndex === 0 && (
+                <circle
+                  cx={startAnchorX}
+                  cy={startAnchorY}
+                  r={Math.max(4, boardWidthMm / 180)}
+                  fill="#10B981"
+                  stroke="#064E3B"
+                  strokeWidth={Math.max(1.5, boardWidthMm / 700)}
+                />
               )}
 
               {compilation.result.paths.length === 0 && (

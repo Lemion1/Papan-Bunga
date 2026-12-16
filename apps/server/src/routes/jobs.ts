@@ -152,6 +152,15 @@ export function createJobsRouter(jobService: JobService): Router {
       if (typeof body.flipY === 'boolean') {
         overrides.flipY = body.flipY;
       }
+      if (typeof body.hotwirePower === 'number' && Number.isFinite(body.hotwirePower)) {
+        overrides.hotwirePower = Math.max(0, Math.min(1000, Math.round(body.hotwirePower)));
+      }
+      if (typeof body.returnToOrigin === 'boolean') {
+        overrides.returnToOrigin = body.returnToOrigin;
+      }
+      if (typeof body.useLineNumbers === 'boolean') {
+        overrides.useLineNumbers = body.useLineNumbers;
+      }
       if (Array.isArray(body.header)) {
         overrides.header = body.header
           .map((line) => String(line).trim())
@@ -211,6 +220,23 @@ export function createJobsRouter(jobService: JobService): Router {
         overrides.flipY = false;
       } else if (req.query.flipY === '1' || req.query.flipY === 'true') {
         overrides.flipY = true;
+      }
+
+      const hotwirePower = parseOptionalNumber(req.query.hotwirePower);
+      if (hotwirePower !== undefined) {
+        overrides.hotwirePower = Math.max(0, Math.min(1000, Math.round(hotwirePower)));
+      }
+
+      if (req.query.returnToOrigin === '0' || req.query.returnToOrigin === 'false') {
+        overrides.returnToOrigin = false;
+      } else if (req.query.returnToOrigin === '1' || req.query.returnToOrigin === 'true') {
+        overrides.returnToOrigin = true;
+      }
+
+      if (req.query.useLineNumbers === '0' || req.query.useLineNumbers === 'false') {
+        overrides.useLineNumbers = false;
+      } else if (req.query.useLineNumbers === '1' || req.query.useLineNumbers === 'true') {
+        overrides.useLineNumbers = true;
       }
 
       const sheetNum = parseOptionalNumber(req.query.sheet) ?? 1;

@@ -1,12 +1,15 @@
 import type paper from 'paper';
 import type { HeadlessPaperScope } from './paperScope.js';
-import type { BoundingBoxMm, NestingConfig, NestingStats } from './types.js';
+import type { BoundingBoxMm, NestingConfig, NestingStartCorner, NestingStats } from './types.js';
 
 export const DEFAULT_NESTING_CONFIG: NestingConfig = {
   enabled: true,
   partGapMm: 6,
   allowRotation: true,
   straightenArcPieces: true,
+  startCorner: 'bottom-left',
+  startOffsetXCm: 0,
+  startOffsetYCm: 0,
 };
 
 export interface NestablePiece {
@@ -30,6 +33,12 @@ interface FreeRect {
 
 interface SheetBin {
   sheetIndex: number;
+  regionLeft: number;
+  regionRight: number;
+  regionTop: number;
+  regionBottom: number;
+  usableWidthMm: number;
+  usableHeightMm: number;
   freeRects: FreeRect[];
 }
 
@@ -202,8 +211,9 @@ function findPlacementInSheet(
   return best;
 }
 
-// Menata ulang seluruh potongan huruf/kata secara rapat (Multi-Sheet 2D MaxRects) mulai dari pojok kiri-atas
-// dan otomatis memindahkan potongan berlebih ke Lembar 2, Lembar 3, dst. agar tidak pernah terpotong di tepi bawah.
+// Menata ulang seluruh potongan huruf/kata secara rapat (Multi-Sheet 2D MaxRects)
+// mulai dari sudut & offset yang dipilih user (agar cocok untuk sterofoam utuh maupun sisaan),
+// dan otomatis memindahkan potongan berlebih ke Lembar 2, Lembar 3, dst. agar tidak pernah terpotong.
 export function packPiecesForCutting(
   scope: HeadlessPaperScope,
   pieces: NestablePiece[],
@@ -235,20 +245,51 @@ export function packPiecesForCutting(
 
   const marginMm = Math.max(0, params.marginMm);
   const gapMm = Math.max(1, params.config.partGapMm);
-  const usableWidthMm = Math.max(20, params.boardWidthMm - marginMm * 2);
-  const usableHeightMm = Math.max(20, params.boardHeightMm - marginMm * 2);
+  const fullUsableWidthMm = Math.max(20, params.boardWidthMm - marginMm * 2);
+  const fullUsableHeightMm = Math.max(20, params.boardHeightMm - marginMm * 2);
 
-  const makeFreshSheet = (sheetIndex: number): SheetBin => ({
-    sheetIndex,
-    freeRects: [
-      {
-        x: marginMm,
-        y: marginMm,
-        width: usableWidthMm + gapMm,
-        height: usableHeightMm + gapMm,
-      },
-    ],
-  });
+  const startCorner: NestingStartCorner = params.config.startCorner ?? 'top-left';
+  const isRight = startCorner === 'top-right' || startCorner === 'bottom-right';
+  const isBottom = startCorner === 'bottom-left' || startCorner === 'bottom-right';
+
+  const rawSkipXMm = Math.max(0, Number(params.config.startOffsetXCm ?? 0) * 10);
+  const rawSkipYMm = Math.max(0, Number(params.config.startOffsetYCm ?? 0) * 10);
+  const skipXMm = Number.isFinite(rawSkipXMm)
+    ? Math.min(rawSkipXMm, Math.max(0, fullUsableWidthMm - 20))
+    : 0;
+  const skipYMm = Number.isFinite(rawSkipYMm)
+    ? Math.min(rawSkipYMm, Math.max(0, fullUsableHeightMm - 20))
+    : 0;
+
+  const makeFreshSheet = (sheetIndex: number): SheetBin => {
+    // Offset sisaan hanya diterapkan pada Lembar 1; Lembar 2+ menggunakan area utuh standar.
+    const binSkipX = sheetIndex === 0 ? skipXMm : 0;
+    const binSkipY = sheetIndex === 0 ? skipYMm : 0;
+    const regionLeft = marginMm + (isRight ? 0 : binSkipX);
+    const regionRight = params.boardWidthMm - marginMm - (isRight ? binSkipX : 0);
+    const regionTop = marginMm + (isBottom ? 0 : binSkipY);
+    const regionBottom = params.boardHeightMm - marginMm - (isBottom ? binSkipY : 0);
+    const binUsableW = Math.max(20, regionRight - regionLeft);
+    const binUsableH = Math.max(20, regionBottom - regionTop);
+
+    return {
+      sheetIndex,
+      regionLeft,
+      regionRight,
+      regionTop,
+      regionBottom,
+      usableWidthMm: binUsableW,
+      usableHeightMm: binUsableH,
+      freeRects: [
+        {
+          x: 0,
+          y: 0,
+          width: binUsableW + gapMm,
+          height: binUsableH + gapMm,
+        },
+      ],
+    };
+  };
 
   if (params.config.straightenArcPieces) {
     for (const piece of pieces) {
@@ -315,8 +356,6 @@ export function packPiecesForCutting(
       } else {
         // Satu potongan tunggal memang lebih besar dari ukuran 1 lembaran: tempatkan sendiri di lembar baru tanpa menimpa lembar lain.
         allPiecesFitSheetDimensions = false;
-        const shouldRotateToFitWidth =
-          params.config.allowRotation && w > usableWidthMm && h <= usableWidthMm;
         const oversizedBin =
           sheets[sheets.length - 1]!.freeRects.length === 1 &&
           packed.every((p) => p.sheetIndex !== sheets[sheets.length - 1]!.sheetIndex)
@@ -327,14 +366,19 @@ export function packPiecesForCutting(
                 return b;
               })();
 
+        const shouldRotateToFitWidth =
+          params.config.allowRotation &&
+          w > oversizedBin.usableWidthMm &&
+          h <= oversizedBin.usableWidthMm;
+
         chosenSheet = oversizedBin;
         chosenPlacement = {
-          x: marginMm,
-          y: marginMm,
+          x: 0,
+          y: 0,
           paddedW: (shouldRotateToFitWidth ? h : w) + gapMm,
           paddedH: (shouldRotateToFitWidth ? w : h) + gapMm,
           rotated90: shouldRotateToFitWidth,
-          bottomEdge: marginMm + (shouldRotateToFitWidth ? w : h),
+          bottomEdge: shouldRotateToFitWidth ? w : h,
         };
       }
     }
@@ -344,8 +388,17 @@ export function packPiecesForCutting(
       rotatedPiecesCount++;
     }
 
-    const dx = chosenPlacement.x - piece.item.bounds.left;
-    const dy = chosenPlacement.y - piece.item.bounds.top;
+    const pieceW = piece.item.bounds.width;
+    const pieceH = piece.item.bounds.height;
+    const finalX = isRight
+      ? chosenSheet.regionRight - chosenPlacement.x - pieceW
+      : chosenSheet.regionLeft + chosenPlacement.x;
+    const finalY = isBottom
+      ? chosenSheet.regionBottom - chosenPlacement.y - pieceH
+      : chosenSheet.regionTop + chosenPlacement.y;
+
+    const dx = finalX - piece.item.bounds.left;
+    const dy = finalY - piece.item.bounds.top;
     piece.item.translate(new scope.Point(dx, dy));
 
     chosenSheet.freeRects = splitFreeRects(chosenSheet.freeRects, {

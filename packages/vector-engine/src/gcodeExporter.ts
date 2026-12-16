@@ -1,24 +1,34 @@
 import type paper from 'paper';
 import { compileBoardGeometry } from './boardCompiler.js';
 import type { FontRegistry } from './fontLoader.js';
+import { planHotwireContinuousPath } from './hotwirePathPlanner.js';
 import { createHeadlessPaperScope } from './paperScope.js';
 import type { BoardDesignSpec, GCodeExporter, GCodeExporterConfig } from './types.js';
 
 export const DEFAULT_GCODE_CONFIG: GCodeExporterConfig = {
-  header: ['G21', 'G90', 'G17'],
-  footer: ['M5', 'M30'],
-  feedRate: 1200,
+  header: ['M3 S300'],
+  footer: ['(EOF)'],
+  feedRate: 500,
   plungeRate: 400,
   zSafe: 5,
   zCut: -22,
   flattenToleranceMm: 0.2,
-  mode: 'router',
+  mode: 'hotwire',
   flipY: true,
   boardHeightMm: 500,
+  hotwirePower: 300,
+  returnToOrigin: true,
+  useLineNumbers: true,
 };
 
 function fmtCoord(val: number): string {
   return val.toFixed(3);
+}
+
+function fmtHotwireXY(x: number, y: number): string {
+  const xStr = `X${x.toFixed(2)}`.padEnd(8, ' ');
+  const yStr = `Y${y.toFixed(2)}`;
+  return `G1 ${xStr} ${yStr}`;
 }
 
 export class BasicTapGCodeExporter implements GCodeExporter {
@@ -35,14 +45,26 @@ export class BasicTapGCodeExporter implements GCodeExporter {
     const feedRate = Math.max(10, Math.round(config.feedRate));
     const plungeRate = Math.max(10, Math.round(config.plungeRate ?? Math.min(config.feedRate, 400)));
     const shouldFlipY = Boolean(config.flipY && config.boardHeightMm && config.boardHeightMm > 0);
-    const boardHeightMm = config.boardHeightMm ?? 1000;
+    const boardHeightMm = config.boardHeightMm ?? 500;
+
+    if (config.mode === 'hotwire') {
+      return this.exportHotwireTap(svgPathDataListMm, partialConfig, config, {
+        tolerance,
+        feedRate,
+        shouldFlipY,
+        boardHeightMm,
+      });
+    }
+
+    const routerHeader =
+      partialConfig.header !== undefined ? partialConfig.header : ['G21', 'G90', 'G17'];
+    const routerFooter =
+      partialConfig.footer !== undefined ? partialConfig.footer : ['M5', 'M30'];
 
     const mapY = (yMm: number): number => (shouldFlipY ? boardHeightMm - yMm : yMm);
 
-    const lines: string[] = [...config.header];
-    if (config.mode === 'router') {
-      lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
-    }
+    const lines: string[] = [...routerHeader];
+    lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
 
     const scope = createHeadlessPaperScope();
 
@@ -75,13 +97,9 @@ export class BasicTapGCodeExporter implements GCodeExporter {
           const startX = fmtCoord(startPt.x);
           const startY = fmtCoord(mapY(startPt.y));
 
-          if (config.mode === 'router') {
-            lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
-            lines.push(`G0 X${startX} Y${startY}`);
-            lines.push(`G1 Z${fmtCoord(config.zCut)} F${plungeRate}`);
-          } else {
-            lines.push(`G0 X${startX} Y${startY}`);
-          }
+          lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
+          lines.push(`G0 X${startX} Y${startY}`);
+          lines.push(`G1 Z${fmtCoord(config.zCut)} F${plungeRate}`);
 
           for (let i = 1; i < segments.length; i++) {
             const pt = segments[i]!.point;
@@ -98,19 +116,98 @@ export class BasicTapGCodeExporter implements GCodeExporter {
             lines.push(`G1 X${startX} Y${startY}`);
           }
 
-          if (config.mode === 'router') {
-            lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
-          }
+          lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
         }
       }
 
-      if (config.mode === 'router') {
-        lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
-      }
+      lines.push(`G0 Z${fmtCoord(config.zSafe)}`);
       lines.push('G0 X0.000 Y0.000');
-      lines.push(...config.footer);
+      lines.push(...routerFooter);
 
       return `${lines.join('\n')}\n`;
+    } finally {
+      scope.project.clear();
+    }
+  }
+
+  private exportHotwireTap(
+    svgPathDataListMm: string[],
+    partialConfig: Partial<GCodeExporterConfig>,
+    config: GCodeExporterConfig,
+    opts: {
+      tolerance: number;
+      feedRate: number;
+      shouldFlipY: boolean;
+      boardHeightMm: number;
+    }
+  ): string {
+    const scope = createHeadlessPaperScope();
+
+    try {
+      const returnToOrigin = config.returnToOrigin ?? true;
+      const useLineNumbers = config.useLineNumbers ?? true;
+      const hotwirePower = Math.max(0, Math.round(config.hotwirePower ?? 300));
+
+      const plannedPoints = planHotwireContinuousPath(scope, svgPathDataListMm, {
+        toleranceMm: opts.tolerance,
+        flipY: opts.shouldFlipY,
+        boardHeightMm: opts.boardHeightMm,
+        returnToOrigin,
+      });
+
+      const bodyLines: string[] = [];
+      let lineNumber = 0;
+      const pushNumbered = (cmd: string) => {
+        if (useLineNumbers) {
+          bodyLines.push(`N${String(lineNumber).padStart(5, '0')} ${cmd}`);
+          lineNumber += 10;
+        } else {
+          bodyLines.push(cmd);
+        }
+      };
+
+      if (partialConfig.header !== undefined) {
+        const hasFeed = partialConfig.header.some((l) => /\bF\d+/i.test(l));
+        if (!hasFeed) {
+          pushNumbered(`F${opts.feedRate}`);
+        }
+        for (const hLine of partialConfig.header) {
+          const trimmed = hLine.trim();
+          if (trimmed.length > 0) {
+            pushNumbered(trimmed);
+          }
+        }
+      } else {
+        pushNumbered(`F${opts.feedRate}`);
+        if (hotwirePower > 0) {
+          pushNumbered(`M3 S${hotwirePower}`);
+        }
+      }
+
+      bodyLines.push('');
+
+      for (const pt of plannedPoints) {
+        pushNumbered(fmtHotwireXY(pt.x, pt.y));
+      }
+
+      if (partialConfig.footer !== undefined) {
+        for (const fLine of partialConfig.footer) {
+          const trimmed = fLine.trim();
+          if (trimmed.length === 0) continue;
+          if (trimmed.startsWith('(')) {
+            bodyLines.push(trimmed);
+          } else {
+            pushNumbered(trimmed);
+          }
+        }
+      } else {
+        bodyLines.push('(EOF)');
+      }
+
+      const safeTitle = (config.jobTitle ?? 'styro-board.tap').replace(/[()]/g, '');
+      const headerComment = `('${safeTitle}'. ${bodyLines.length} lines of G-Code created by Styro Board Studio.)`;
+
+      return `${[headerComment, '', ...bodyLines].join('\n')}\n`;
     } finally {
       scope.project.clear();
     }

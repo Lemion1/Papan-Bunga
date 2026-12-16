@@ -43,6 +43,7 @@ function makeBoard(lines: TextLineSpec[], overrides: Partial<BoardDesignSpec> = 
     autoAlignOrigin: overrides.autoAlignOrigin ?? false,
     originMarginMm: overrides.originMarginMm ?? 10,
     dpiMode: overrides.dpiMode ?? 'inkscape_90',
+    nesting: overrides.nesting,
     lines,
   };
 }
@@ -636,5 +637,200 @@ describe('@styro/vector-engine core rules', () => {
     const exportedSvg = exportBoardToSvg(thickBoard, registry);
     expect(exportedSvg.toLowerCase()).not.toContain('<text');
     expect(exportedSvg).toContain('<path d="');
+  });
+
+  it('mengatur titik mulai potong (Kiri Bawah & Kanan Atas) agar sesuai sterofoam sisaan', () => {
+    const line = makeLine({
+      id: 'remnant-line',
+      text: 'ABOB',
+      joinMode: 'bridge',
+      letterHeightCm: 12,
+    });
+
+    const bottomLeftBoard = makeBoard([line], {
+      widthCm: 100,
+      heightCm: 50,
+      originMarginMm: 10,
+      nesting: {
+        enabled: true,
+        partGapMm: 6,
+        allowRotation: false,
+        straightenArcPieces: true,
+        startCorner: 'bottom-left',
+        startOffsetXCm: 0,
+        startOffsetYCm: 0,
+      },
+    });
+    const compiledBottomLeft = compileBoardGeometry(bottomLeftBoard, registry, {
+      applyNesting: true,
+    });
+    expect(compiledBottomLeft.paths).toHaveLength(1);
+    const blBounds = compiledBottomLeft.paths[0]!.boundsMm;
+    expect(blBounds.x).toBeCloseTo(10, 1);
+    expect(blBounds.y + blBounds.height).toBeCloseTo(490, 1);
+    expect(compiledBottomLeft.paths[0]!.innerHoles).toBe(6);
+
+    const topRightBoard = makeBoard([line], {
+      widthCm: 100,
+      heightCm: 50,
+      originMarginMm: 10,
+      nesting: {
+        enabled: true,
+        partGapMm: 6,
+        allowRotation: false,
+        straightenArcPieces: true,
+        startCorner: 'top-right',
+        startOffsetXCm: 0,
+        startOffsetYCm: 0,
+      },
+    });
+    const compiledTopRight = compileBoardGeometry(topRightBoard, registry, {
+      applyNesting: true,
+    });
+    const trBounds = compiledTopRight.paths[0]!.boundsMm;
+    expect(trBounds.y).toBeCloseTo(10, 1);
+    expect(trBounds.x + trBounds.width).toBeCloseTo(990, 1);
+  });
+
+  it('menghormati offset sisaan (startOffsetXCm / startOffsetYCm) dan otomatis lanjut ke Lembar 2 saat penuh', () => {
+    const offsetBoard = makeBoard(
+      [
+        makeLine({
+          id: 'offset-line',
+          text: 'AB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+        }),
+      ],
+      {
+        widthCm: 100,
+        heightCm: 50,
+        originMarginMm: 10,
+        nesting: {
+          enabled: true,
+          partGapMm: 6,
+          allowRotation: false,
+          straightenArcPieces: true,
+          startCorner: 'bottom-right',
+          startOffsetXCm: 25,
+          startOffsetYCm: 15,
+        },
+      }
+    );
+    const compiledOffset = compileBoardGeometry(offsetBoard, registry, {
+      applyNesting: true,
+    });
+    expect(compiledOffset.nestingStats!.fitsInSheet).toBe(true);
+    const offBounds = compiledOffset.paths[0]!.boundsMm;
+    expect(offBounds.x + offBounds.width).toBeCloseTo(740, 1);
+    expect(offBounds.y + offBounds.height).toBeCloseTo(340, 1);
+
+    // Offset vertikal 35 cm pada papan 50 cm hanya menyisakan ~13 cm tinggi efektif di Lembar 1.
+    // Tiga kata setinggi 10 cm harus otomatis melimpah ke Lembar 2+ (area utuh tanpa offset sisaan).
+    const overflowBoard = makeBoard(
+      [
+        makeLine({ id: 'ov1', text: 'ABOB TURUT', joinMode: 'bridge', letterHeightCm: 10 }),
+        makeLine({ id: 'ov2', text: '8888 ABOB', joinMode: 'bridge', letterHeightCm: 10 }),
+      ],
+      {
+        widthCm: 100,
+        heightCm: 50,
+        originMarginMm: 10,
+        nesting: {
+          enabled: true,
+          partGapMm: 6,
+          allowRotation: false,
+          straightenArcPieces: true,
+          startCorner: 'bottom-left',
+          startOffsetXCm: 0,
+          startOffsetYCm: 35,
+        },
+      }
+    );
+    const compiledOverflow = compileBoardGeometry(overflowBoard, registry, {
+      applyNesting: true,
+    });
+    expect(compiledOverflow.nestingStats!.fitsInSheet).toBe(true);
+    expect(compiledOverflow.nestingStats!.sheetCount).toBeGreaterThanOrEqual(2);
+    const sheet0Paths = compiledOverflow.paths.filter((p) => p.sheetIndex === 0);
+    const sheet1Paths = compiledOverflow.paths.filter((p) => p.sheetIndex >= 1);
+    expect(sheet0Paths.length).toBeGreaterThanOrEqual(1);
+    expect(sheet1Paths.length).toBeGreaterThanOrEqual(1);
+    for (const p of sheet0Paths) {
+      expect(p.boundsMm.y + p.boundsMm.height).toBeLessThanOrEqual(141);
+    }
+    // Lembar 2 memakai margin penuh (termasuk area bawah hingga 490mm).
+    expect(Math.max(...sheet1Paths.map((p) => p.boundsMm.y + p.boundsMm.height))).toBeCloseTo(490, 1);
+  });
+
+  it('menghasilkan G-Code .tap kawat panas (Docado FCNC) kontinu dari kiri bawah dan kembali ke X0.00 Y0.00', () => {
+    const board = makeBoard(
+      [
+        makeLine({
+          id: 'hw-1',
+          text: 'AB OB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+        }),
+      ],
+      {
+        widthCm: 100,
+        heightCm: 50,
+        originMarginMm: 10,
+        nesting: {
+          enabled: true,
+          partGapMm: 6,
+          allowRotation: false,
+          straightenArcPieces: true,
+          startCorner: 'bottom-left',
+        },
+      }
+    );
+
+    const tap = exportBoardToGCode(board, registry, {
+      jobTitle: 'uji-docado.tap',
+    });
+
+    expect(tap).toContain("('uji-docado.tap'.");
+    expect(tap).toContain('N00000 F500');
+    expect(tap).toContain('N00010 M3 S300');
+    expect(tap).toContain('(EOF)');
+    expect(tap).not.toContain('G0 ');
+    expect(tap).not.toContain(' Z');
+
+    const moveRegex = /^N\d+\s+G1\s+X(-?\d+\.\d+)\s+Y(-?\d+\.\d+)$/;
+    const coords: Array<{ x: number; y: number }> = [];
+    for (const line of tap.split(/\r?\n/)) {
+      const m = line.trim().match(moveRegex);
+      if (m) {
+        coords.push({ x: Number(m[1]), y: Number(m[2]) });
+      }
+    }
+
+    expect(coords.length).toBeGreaterThan(20);
+    // Titik potong pertama dekat origin kiri-bawah (margin ~10 mm dari X=0, Y=0).
+    expect(coords[0]!.x).toBeLessThan(60);
+    expect(coords[0]!.y).toBeLessThan(60);
+    // Titik terakhir wajib kembali ke asal kiri-bawah (0.00, 0.00).
+    const last = coords[coords.length - 1]!;
+    expect(last.x).toBeCloseTo(0, 2);
+    expect(last.y).toBeCloseTo(0, 2);
+
+    // Pastikan ada segmen jembatan masuk & keluar yang persis berlawanan arah (menembus masuk lubang & menyeberang kata lalu balik).
+    const directedEdges = new Set<string>();
+    let reverseBridgeCount = 0;
+    for (let i = 1; i < coords.length; i++) {
+      const a = coords[i - 1]!;
+      const b = coords[i]!;
+      const fwd = `${a.x.toFixed(2)},${a.y.toFixed(2)}->${b.x.toFixed(2)},${b.y.toFixed(2)}`;
+      const rev = `${b.x.toFixed(2)},${b.y.toFixed(2)}->${a.x.toFixed(2)},${a.y.toFixed(2)}`;
+      if (directedEdges.has(rev)) {
+        reverseBridgeCount++;
+      } else {
+        directedEdges.add(fwd);
+      }
+    }
+    // Minimal 1 jembatan antar kata ("AB" <-> "OB") + jembatan lubang dalam ('A','B','O','B').
+    expect(reverseBridgeCount).toBeGreaterThanOrEqual(4);
   });
 });

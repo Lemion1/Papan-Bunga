@@ -9,4 +9,5 @@ export * from './lineBuilder.js';
 export * from './nestingPacker.js';
 export * from './boardCompiler.js';
 export * from './svgExporter.js';
+export * from './hotwirePathPlanner.js';
 export * from './gcodeExporter.js';

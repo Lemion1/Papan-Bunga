@@ -21,7 +21,7 @@ type FilterTab = 'all' | 'ready' | 'cut';
 type PcDpiPreference = '90' | '96';
 
 const PC_DPI_STORAGE_KEY = 'styro_pc_default_dpi_v1';
-const PC_SHOW_TAP_STORAGE_KEY = 'styro_pc_show_tap_beta_v1';
+const PC_SHOW_TAP_STORAGE_KEY = 'styro_pc_show_tap_v2';
 
 interface PcStationViewProps {
   onNavigateToEditor: () => void;
@@ -55,8 +55,8 @@ function loadDefaultDpi(): PcDpiPreference {
 }
 
 function loadShowTapBeta(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.localStorage.getItem(PC_SHOW_TAP_STORAGE_KEY) === '1';
+  if (typeof window === 'undefined') return true;
+  return window.localStorage.getItem(PC_SHOW_TAP_STORAGE_KEY) !== '0';
 }
 
 export function PcStationView({
@@ -305,7 +305,7 @@ export function PcStationView({
                 onChange={(e) => handleToggleTapBeta(e.target.checked)}
                 className="w-4 h-4"
               />
-              <span>Fitur .tap (Beta)</span>
+              <span>Tampilkan Export .tap</span>
             </label>
 
             <button
@@ -624,10 +624,34 @@ export function PcStationView({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {showTapBeta && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDownloadTap(job, activeSheet)}
+                        className="btn-primary px-4 py-2 text-xs sm:text-sm font-bold"
+                      >
+                        {isBusy
+                          ? 'Memproses...'
+                          : `Download .tap (Docado)${totalSheets > 1 ? ` L${activeSheet}` : ''}`}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handlePreviewTap(job, activeSheet)}
+                        className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                      >
+                        Pratinjau .tap
+                      </button>
+                    </>
+                  )}
+
                   <a
                     href={getJobSvgDownloadUrl(job.id, defaultDpi, activeSheet)}
                     download
-                    className="btn-primary inline-flex items-center justify-center px-4 py-2 text-xs sm:text-sm font-bold no-underline"
+                    className={`${showTapBeta ? 'btn-secondary font-semibold' : 'btn-primary font-bold'} inline-flex items-center justify-center px-4 py-2 text-xs sm:text-sm no-underline`}
                   >
                     Download .svg ({defaultDpi} DPI){totalSheets > 1 ? ` L${activeSheet}` : ''}
                   </a>
@@ -640,30 +664,6 @@ export function PcStationView({
                     >
                       Download Semua ({totalSheets} Lembar)
                     </button>
-                  )}
-
-                  {showTapBeta && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleDownloadTap(job, activeSheet)}
-                        className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
-                      >
-                        {isBusy
-                          ? 'Memproses...'
-                          : `Download .tap (Beta)${totalSheets > 1 ? ` L${activeSheet}` : ''}`}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handlePreviewTap(job, activeSheet)}
-                        className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
-                      >
-                        Pratinjau .tap
-                      </button>
-                    </>
                   )}
                 </div>
 

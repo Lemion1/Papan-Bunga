@@ -6,7 +6,7 @@ import {
 } from '@styro/vector-engine';
 import { NumberField } from './NumberField';
 
-export const GCODE_STORAGE_KEY = 'styro_gcode_settings_v1';
+export const GCODE_STORAGE_KEY = 'styro_gcode_settings_v2';
 
 export function loadSavedGCodeConfig(): GCodeExporterConfig {
   if (typeof window === 'undefined') {
@@ -49,7 +49,44 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
   };
 
   const setMachineMode = (mode: CuttingMachineMode) => {
-    updateField('mode', mode);
+    if (mode === 'hotwire') {
+      const nextPower = Math.round(config.hotwirePower ?? 300);
+      const isRouterDefaultHeader = config.header.join(',') === 'G21,G90,G17';
+      const isRouterDefaultFooter = config.footer.join(',') === 'M5,M30';
+      onChange({
+        ...config,
+        mode,
+        feedRate: config.feedRate === 1200 ? 500 : config.feedRate,
+        header: isRouterDefaultHeader ? [`M3 S${nextPower}`] : config.header,
+        footer: isRouterDefaultFooter ? ['(EOF)'] : config.footer,
+        hotwirePower: nextPower,
+        returnToOrigin: config.returnToOrigin ?? true,
+        useLineNumbers: config.useLineNumbers ?? true,
+      });
+      return;
+    }
+
+    const isHotwireDefaultHeader =
+      config.header.length === 1 && /^M3\s+S\d+$/i.test(config.header[0] ?? '');
+    const isHotwireDefaultFooter = config.footer.join(',') === '(EOF)';
+    onChange({
+      ...config,
+      mode,
+      feedRate: config.feedRate === 500 ? 1200 : config.feedRate,
+      header: isHotwireDefaultHeader ? ['G21', 'G90', 'G17'] : config.header,
+      footer: isHotwireDefaultFooter ? ['M5', 'M30'] : config.footer,
+    });
+  };
+
+  const handleHotwirePowerChange = (val: number) => {
+    const rounded = Math.max(0, Math.min(1000, Math.round(val)));
+    const isHotwireDefaultHeader =
+      config.header.length === 1 && /^M3\s+S\d+$/i.test(config.header[0] ?? '');
+    onChange({
+      ...config,
+      hotwirePower: rounded,
+      header: isHotwireDefaultHeader ? [`M3 S${rounded}`] : config.header,
+    });
   };
 
   const handleLinesTextChange = (key: 'header' | 'footer', rawText: string) => {
@@ -73,12 +110,14 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="heading-gcode-settings" className="text-base font-bold">
-            Pengaturan Export .tap (Beta G-Code)
+            Pengaturan Export .tap (Docado CNC)
           </h2>
           <p className="text-xs mt-0.5 font-mono" style={{ color: 'var(--text-muted)' }}>
-            Mode: {config.mode === 'router' ? 'Router (Z-axis)' : 'Hotwire (2-axis)'} | Feed:{' '}
+            Mode: {config.mode === 'hotwire' ? 'Kawat Panas (Docado 2-Axis)' : 'Router (Z-axis)'} | Feed:{' '}
             {config.feedRate} mm/mnt | Presisi: {config.flattenToleranceMm} mm
-            {config.mode === 'router' ? ` | Z: ${config.zSafe} / ${config.zCut} mm` : ''}
+            {config.mode === 'hotwire'
+              ? ` | Daya: S${Math.round(config.hotwirePower ?? 300)}`
+              : ` | Z: ${config.zSafe} / ${config.zCut} mm`}
           </p>
         </div>
 
@@ -104,24 +143,24 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
+                onClick={() => setMachineMode('hotwire')}
+                aria-pressed={config.mode === 'hotwire'}
+                className="segment-btn px-3 py-2 text-sm"
+              >
+                Kawat Panas 2-Axis / Docado (Tanpa Z)
+              </button>
+              <button
+                type="button"
                 onClick={() => setMachineMode('router')}
                 aria-pressed={config.mode === 'router'}
                 className="segment-btn px-3 py-2 text-sm"
               >
                 CNC Router (Dengan Sumbu Z)
               </button>
-              <button
-                type="button"
-                onClick={() => setMachineMode('hotwire')}
-                aria-pressed={config.mode === 'hotwire'}
-                className="segment-btn px-3 py-2 text-sm"
-              >
-                Hotwire 2-Axis (Tanpa Sumbu Z)
-              </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <div>
               <label htmlFor="gcode-feed-rate" className="block text-xs font-semibold mb-1">
                 Feed Rate (mm/mnt)
@@ -180,6 +219,21 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
             </div>
 
             <div>
+              <label htmlFor="gcode-hotwire-power" className="block text-xs font-semibold mb-1">
+                Daya Kawat (S)
+              </label>
+              <NumberField
+                id="gcode-hotwire-power"
+                min={0}
+                max={1000}
+                disabled={config.mode !== 'hotwire'}
+                value={config.hotwirePower ?? 300}
+                onValueChange={handleHotwirePowerChange}
+                className="field-input font-mono"
+              />
+            </div>
+
+            <div>
               <label htmlFor="gcode-flatten-mm" className="block text-xs font-semibold mb-1">
                 Presisi Kurva (mm)
               </label>
@@ -223,19 +277,35 @@ export function GCodeSettingsPanel({ config, onChange }: GCodeSettingsPanelProps
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label
-              htmlFor="gcode-flip-y"
-              className="flex items-center gap-2 min-h-[44px] text-sm font-medium"
-            >
-              <input
-                id="gcode-flip-y"
-                type="checkbox"
-                checked={config.flipY ?? true}
-                onChange={(e) => updateField('flipY', e.target.checked)}
-                className="w-5 h-5"
-              />
-              <span>Balik sumbu Y ke origin kiri-bawah CNC (Mach3 / GRBL standar)</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label
+                htmlFor="gcode-flip-y"
+                className="flex items-center gap-2 min-h-[44px] text-sm font-medium"
+              >
+                <input
+                  id="gcode-flip-y"
+                  type="checkbox"
+                  checked={config.flipY ?? true}
+                  onChange={(e) => updateField('flipY', e.target.checked)}
+                  className="w-5 h-5"
+                />
+                <span>Origin Kiri-Bawah (X0 Y0)</span>
+              </label>
+
+              <label
+                htmlFor="gcode-return-origin"
+                className="flex items-center gap-2 min-h-[44px] text-sm font-medium"
+              >
+                <input
+                  id="gcode-return-origin"
+                  type="checkbox"
+                  checked={config.returnToOrigin ?? true}
+                  onChange={(e) => updateField('returnToOrigin', e.target.checked)}
+                  className="w-5 h-5"
+                />
+                <span>Kembali ke Kiri-Bawah (X0 Y0) setelah selesai</span>
+              </label>
+            </div>
 
             <button
               type="button"

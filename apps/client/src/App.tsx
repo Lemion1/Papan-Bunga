@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
-import type { AppUpdateInfoDto, BoardDesignSpec, JobDto, TextLineSpec } from '@styro/vector-engine';
+import {
+  DEFAULT_NESTING_CONFIG,
+  type AppUpdateInfoDto,
+  type BoardDesignSpec,
+  type JobDto,
+  type NestingConfig,
+  type TextLineSpec,
+} from '@styro/vector-engine';
 import {
   PIN_REQUIRED_EVENT,
   applyAppUpdate,
@@ -336,6 +343,17 @@ export function App() {
     setDesign((prev) => ({ ...prev, ...patch }));
   };
 
+  const handleUpdateNesting = useCallback((patch: Partial<NestingConfig>) => {
+    setDesign((prev) => ({
+      ...prev,
+      nesting: {
+        ...DEFAULT_NESTING_CONFIG,
+        ...(prev.nesting ?? {}),
+        ...patch,
+      },
+    }));
+  }, []);
+
   const handleUpdateLine = (lineId: string, patch: Partial<TextLineSpec>) => {
     setDesign((prev) => ({
       ...prev,
@@ -654,6 +672,7 @@ export function App() {
                   selectedLineId={selectedLineId}
                   onSelectLine={setSelectedLineId}
                   onDragLinePosition={handleDragLinePosition}
+                  onUpdateNesting={handleUpdateNesting}
                 />
               </div>
 

@@ -54,11 +54,16 @@ export interface TextLineSpec {
   alignCenter: boolean;
 }
 
+export type NestingStartCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
 export interface NestingConfig {
   enabled: boolean;
   partGapMm: number;
   allowRotation: boolean;
   straightenArcPieces: boolean;
+  startCorner?: NestingStartCorner;
+  startOffsetXCm?: number;
+  startOffsetYCm?: number;
 }
 
 export interface NestingStats {
@@ -130,6 +135,10 @@ export interface GCodeExporterConfig {
   mode: CuttingMachineMode;
   flipY?: boolean;
   boardHeightMm?: number;
+  hotwirePower?: number;
+  returnToOrigin?: boolean;
+  useLineNumbers?: boolean;
+  jobTitle?: string;
 }
 
 export interface GCodeExporter {

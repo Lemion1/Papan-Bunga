@@ -14,6 +14,7 @@ import {
   type JobDto,
   type JobStatus,
   type NestingConfig,
+  type NestingStartCorner,
   type NestingStats,
   type PurgeCutJobsResponse,
   type TemplateKey,
@@ -63,6 +64,12 @@ const VALID_DPI_MODES = new Set<DpiMode>(['inkscape_90', 'inkscape_96']);
 const VALID_STATUSES = new Set<JobStatus>(['ready', 'cut']);
 const VALID_JOIN_MODES = new Set(['normal', 'bridge', 'weld']);
 const VALID_BRIDGE_POS = new Set(['bottom', 'middle', 'custom']);
+const VALID_NESTING_CORNERS = new Set<NestingStartCorner>([
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+]);
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_LINES_PER_BOARD = 25;
 const MAX_CHARS_PER_LINE = 120;
@@ -254,6 +261,9 @@ export class JobService {
     }
 
     const rawNesting = d.nesting;
+    const rawCorner = rawNesting?.startCorner;
+    const maxOffsetXCm = Math.max(0, widthCm - 5);
+    const maxOffsetYCm = Math.max(0, heightCm - 5);
     const nesting: NestingConfig = {
       enabled: rawNesting?.enabled !== undefined ? Boolean(rawNesting.enabled) : DEFAULT_NESTING_CONFIG.enabled,
       partGapMm:
@@ -268,6 +278,18 @@ export class JobService {
         rawNesting?.straightenArcPieces !== undefined
           ? Boolean(rawNesting.straightenArcPieces)
           : DEFAULT_NESTING_CONFIG.straightenArcPieces,
+      startCorner:
+        rawCorner && VALID_NESTING_CORNERS.has(rawCorner)
+          ? rawCorner
+          : DEFAULT_NESTING_CONFIG.startCorner ?? 'bottom-left',
+      startOffsetXCm:
+        rawNesting && Number.isFinite(Number(rawNesting.startOffsetXCm))
+          ? Math.max(0, Math.min(maxOffsetXCm, Number(rawNesting.startOffsetXCm)))
+          : DEFAULT_NESTING_CONFIG.startOffsetXCm ?? 0,
+      startOffsetYCm:
+        rawNesting && Number.isFinite(Number(rawNesting.startOffsetYCm))
+          ? Math.max(0, Math.min(maxOffsetYCm, Number(rawNesting.startOffsetYCm)))
+          : DEFAULT_NESTING_CONFIG.startOffsetYCm ?? 0,
     };
 
     return {
@@ -657,16 +679,18 @@ export class JobService {
       applyNesting: design.nesting?.enabled ?? true,
     });
 
+    const sheetTag = sheetIdx > 0 ? `-lembar${sheetIdx + 1}` : '';
+    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}${sheetTag}.tap`;
+
     const tapContent = this.gcodeExporter.exportFromSvgPaths(
       compiled.paths.filter((p) => p.sheetIndex === sheetIdx).map((p) => p.pathDataMm),
       {
         boardHeightMm: compiled.boardHeightMm,
+        jobTitle: downloadFilename,
         ...gcodeConfig,
       }
     );
 
-    const sheetTag = sheetIdx > 0 ? `-lembar${sheetIdx + 1}` : '';
-    const downloadFilename = `${slugifyForFilename(row.customer_name)}-${row.event_date}${sheetTag}.tap`;
     return { tapContent, downloadFilename };
   }
 }
