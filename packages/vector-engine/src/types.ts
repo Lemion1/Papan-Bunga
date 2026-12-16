@@ -45,6 +45,8 @@ export interface TextLineSpec {
   arcAngleDeg: number;
   joinMode: JoinMode;
   bridge: BridgeConfig;
+  // Penebalan outline keluar per huruf/kata (mm) untuk mengompensasi tebal kawat panas atau mata bor CNC.
+  outlineOffsetMm?: number;
   // Posisi tepi kiri baris (mm) saat alignCenter bernilai false.
   xMm: number;
   // Posisi tepi atas baris (mm) dari sisi atas lembaran sterofoam.
@@ -207,6 +209,17 @@ export interface UpdateJobRequest {
   templateKey?: TemplateKey;
   status?: JobStatus;
   design?: BoardDesignSpec;
+}
+
+export interface AuthStatusResponse {
+  pinEnabled: boolean;
+  authenticated: boolean;
+  pinSource: 'none' | 'env' | 'db';
+}
+
+export interface PurgeCutJobsResponse {
+  deletedCount: number;
+  olderThanDays: number;
 }
 
 export interface AppUpdateInfoDto {

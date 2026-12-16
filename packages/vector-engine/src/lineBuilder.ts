@@ -6,6 +6,7 @@ import {
   type LoadedWorkshopFont,
 } from './fontLoader.js';
 import { countContoursAndHoles, normalizeGlyphSvgPath } from './glyphNormalizer.js';
+import { offsetPathItemOutward } from './pathOffset.js';
 import type { HeadlessPaperScope } from './paperScope.js';
 import type { BoundingBoxMm, BridgeConfig, CompiledPathEntry, TextLineSpec } from './types.js';
 
@@ -587,6 +588,19 @@ export function buildTextLineItems(
     combinedBounds = null;
     for (const entry of finalEntries) {
       entry.item.scale(scaleX, scaleY, pivot);
+      combinedBounds = combinedBounds ? combinedBounds.unite(entry.item.bounds) : entry.item.bounds;
+    }
+  }
+
+  const offsetMm =
+    typeof lineSpec.outlineOffsetMm === 'number' && Number.isFinite(lineSpec.outlineOffsetMm)
+      ? clamp(lineSpec.outlineOffsetMm, 0, 2.5)
+      : 0;
+
+  if (offsetMm > 0.01 && finalEntries.length > 0) {
+    combinedBounds = null;
+    for (const entry of finalEntries) {
+      entry.item = offsetPathItemOutward(scope, entry.item, offsetMm);
       combinedBounds = combinedBounds ? combinedBounds.unite(entry.item.bounds) : entry.item.bounds;
     }
   }

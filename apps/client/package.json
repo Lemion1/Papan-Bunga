@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.1.8",
-  "versionCode": 10,
-  "releaseNotes": "Perbaiki kolom input angka (lebar, panjang, margin, posisi, G-Code) agar bisa dihapus habis saat mengetik angka baru.",
+  "version": "1.2.0",
+  "versionCode": 11,
+  "releaseNotes": "Tambah PIN keamanan bengkel, auto-save draft ketikan, kompensasi tebal kawat, download semua lembar, bersihkan antrean, dan tampilan ringkas.",
   "private": true,
   "type": "module",
   "scripts": {

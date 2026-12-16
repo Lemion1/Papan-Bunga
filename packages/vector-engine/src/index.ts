@@ -4,6 +4,7 @@ export * from './types.js';
 export * from './paperScope.js';
 export * from './fontLoader.js';
 export * from './glyphNormalizer.js';
+export * from './pathOffset.js';
 export * from './lineBuilder.js';
 export * from './nestingPacker.js';
 export * from './boardCompiler.js';

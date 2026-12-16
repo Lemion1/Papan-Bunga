@@ -1,38 +1,40 @@
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import type { AppUpdateInfoDto, BoardDesignSpec, JobDto, TextLineSpec } from '@styro/vector-engine';
 import {
+  PIN_REQUIRED_EVENT,
   applyAppUpdate,
+  clearWorkshopPin,
   fetchAppUpdateInfo,
+  fetchAuthStatus,
   isAppUpdateAvailable,
   isNativeCapacitorApp,
 } from './api/clientApi';
 import { BoardSettingsBar } from './components/BoardSettingsBar';
-import { FontManagerView } from './components/FontManagerView';
 import { LineControlPanel } from './components/LineControlPanel';
 import { LiveVectorPreview } from './components/LiveVectorPreview';
 import { PcStationView } from './components/PcStationView';
+import { PinLockScreen } from './components/PinLockScreen';
+import { SettingsView, type SettingsSubTab } from './components/SettingsView';
 import { SubmitJobPanel, type EditingJobMeta } from './components/SubmitJobPanel';
-import { SystemHealthView } from './components/SystemHealthView';
 import { createDefaultLine, createEmptyBoardDesign } from './data/boardTemplates';
 import { useWorkshopFonts } from './hooks/useWorkshopFonts';
 
 type ThemeMode = 'light' | 'dark';
-type ActiveRoute = 'editor' | 'pc-station' | 'fonts' | 'health';
+type ActiveRoute = 'editor' | 'pc-station' | 'settings';
 
 const THEME_STORAGE_KEY = 'styro_theme_mode';
+const TEXT_DRAFT_STORAGE_KEY = 'styro_draft_texts_v1';
 
 const ROUTE_PATHS: Record<ActiveRoute, string> = {
   editor: '/',
   'pc-station': '/pc-station',
-  fonts: '/fonts',
-  health: '/health',
+  settings: '/settings',
 };
 
 const ROUTE_TITLES: Record<ActiveRoute, string> = {
   editor: 'Editor Papan Bunga | Styro Board Studio',
   'pc-station': 'Stasiun PC Produksi | Styro Board Studio',
-  fonts: 'Koleksi Font Workshop | Styro Board Studio',
-  health: 'Diagnostik Sistem | Styro Board Studio',
+  settings: 'Pengaturan Workshop | Styro Board Studio',
 };
 
 function getInitialTheme(): ThemeMode {
@@ -43,24 +45,92 @@ function getInitialTheme(): ThemeMode {
   return saved === 'dark' ? 'dark' : 'light';
 }
 
-function parseRouteFromPathname(pathname: string): ActiveRoute {
+function parseRouteFromPathname(pathname: string): {
+  route: ActiveRoute;
+  subTab?: SettingsSubTab;
+} {
   const normalized = pathname.replace(/\/+$/, '') || '/';
-  if (normalized === '/pc-station') return 'pc-station';
-  if (normalized === '/fonts') return 'fonts';
-  if (normalized === '/health') return 'health';
-  return 'editor';
+  if (normalized === '/pc-station') return { route: 'pc-station' };
+  if (normalized === '/fonts') return { route: 'settings', subTab: 'fonts' };
+  if (normalized === '/health') return { route: 'settings', subTab: 'server' };
+  if (normalized === '/settings') return { route: 'settings' };
+  return { route: 'editor' };
+}
+
+function loadSavedDraftTexts(): string[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(TEXT_DRAFT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => (typeof item === 'string' ? item : ''));
+  } catch {
+    return [];
+  }
+}
+
+function saveDraftTexts(lines: TextLineSpec[]): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const texts = lines.map((l) => l.text);
+  const hasContent = texts.some((t) => t.trim().length > 0);
+  if (hasContent) {
+    window.localStorage.setItem(TEXT_DRAFT_STORAGE_KEY, JSON.stringify(texts));
+  } else {
+    window.localStorage.removeItem(TEXT_DRAFT_STORAGE_KEY);
+  }
+}
+
+function clearSavedDraftTexts(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.localStorage.removeItem(TEXT_DRAFT_STORAGE_KEY);
+}
+
+function buildInitialBoardWithTextDraft(): BoardDesignSpec {
+  const base = createEmptyBoardDesign([], 100, 50);
+  const savedTexts = loadSavedDraftTexts();
+  if (savedTexts.length === 0) {
+    return base;
+  }
+
+  const defaultFontId = base.lines[0]?.fontId ?? 'builtin-playbill';
+  return {
+    ...base,
+    lines: savedTexts.map((txt, idx) =>
+      idx === 0 && base.lines[0]
+        ? { ...base.lines[0], text: txt }
+        : createDefaultLine(idx + 1, defaultFontId, {
+            text: txt,
+            yMm: Math.min(base.heightCm * 10 - 120, 80 + idx * 130),
+          })
+    ),
+  };
 }
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
-  const [activeRoute, setActiveRoute] = useState<ActiveRoute>(() =>
-    typeof window === 'undefined' ? 'editor' : parseRouteFromPathname(window.location.pathname)
+  const [initialLocation] = useState(() =>
+    typeof window === 'undefined'
+      ? { route: 'editor' as ActiveRoute, subTab: 'fonts' as SettingsSubTab }
+      : parseRouteFromPathname(window.location.pathname)
   );
-  const [design, setDesign] = useState<BoardDesignSpec>(() =>
-    createEmptyBoardDesign([], 100, 50)
+  const [activeRoute, setActiveRoute] = useState<ActiveRoute>(initialLocation.route);
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>(
+    initialLocation.subTab ?? 'fonts'
   );
-  const [selectedLineId, setSelectedLineId] = useState<string | null>('baris-1');
+  const [design, setDesign] = useState<BoardDesignSpec>(buildInitialBoardWithTextDraft);
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(
+    () => design.lines[0]?.id ?? 'baris-1'
+  );
   const [editingJob, setEditingJob] = useState<EditingJobMeta | null>(null);
+  const [prefillCustomerName, setPrefillCustomerName] = useState<string | null>(null);
+  const [pinLocked, setPinLocked] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfoDto | null>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState<boolean>(false);
 
@@ -82,9 +152,33 @@ export function App() {
     }
   }, []);
 
+  const checkAuthLock = useCallback(async () => {
+    try {
+      const auth = await fetchAuthStatus();
+      setPinLocked(auth.pinEnabled && !auth.authenticated);
+    } catch {
+      // Abaikan bila server belum terjangkau agar pengguna tetap bisa membuka tab Pengaturan > Server.
+    }
+  }, []);
+
   useEffect(() => {
     void checkAppUpdate();
-  }, [checkAppUpdate]);
+    void checkAuthLock();
+  }, [checkAppUpdate, checkAuthLock]);
+
+  useEffect(() => {
+    const onPinRequired = () => {
+      setPinLocked(true);
+    };
+    window.addEventListener(PIN_REQUIRED_EVENT, onPinRequired);
+    return () => window.removeEventListener(PIN_REQUIRED_EVENT, onPinRequired);
+  }, []);
+
+  // Auto-save draft HANYA menyimpan string ketikan tiap baris (bukan ukuran papan, font, atau layout).
+  useEffect(() => {
+    if (editingJob) return;
+    saveDraftTexts(design.lines);
+  }, [design.lines, editingJob]);
 
   const showUpdateBanner =
     !dismissedUpdateBanner &&
@@ -103,16 +197,23 @@ export function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      setActiveRoute(parseRouteFromPathname(window.location.pathname));
+      const parsed = parseRouteFromPathname(window.location.pathname);
+      setActiveRoute(parsed.route);
+      if (parsed.subTab) {
+        setSettingsSubTab(parsed.subTab);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const navigateTo = useCallback((route: ActiveRoute) => {
+  const navigateTo = useCallback((route: ActiveRoute, subTab?: SettingsSubTab) => {
     const targetPath = ROUTE_PATHS[route];
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
+    }
+    if (subTab) {
+      setSettingsSubTab(subTab);
     }
     setActiveRoute(route);
   }, []);
@@ -153,6 +254,7 @@ export function App() {
       };
       setDesign(clonedDesign);
       setSelectedLineId(clonedLines[0]?.id ?? null);
+      setPrefillCustomerName(null);
       setEditingJob({
         id: job.id,
         customerName: job.customerName,
@@ -165,8 +267,33 @@ export function App() {
     [navigateTo]
   );
 
+  const handleDuplicateJob = useCallback(
+    (job: JobDto) => {
+      const stamp = Date.now();
+      const clonedLines = job.design.lines.map((line, idx) => ({
+        ...line,
+        id: `baris-${stamp}-${idx + 1}`,
+        bridge: { ...line.bridge },
+      }));
+      const clonedDesign: BoardDesignSpec = {
+        ...job.design,
+        nesting: job.design.nesting ? { ...job.design.nesting } : undefined,
+        lines: clonedLines,
+      };
+      setEditingJob(null);
+      setPrefillCustomerName(`${job.customerName} (Salinan)`);
+      setDesign(clonedDesign);
+      setSelectedLineId(clonedLines[0]?.id ?? null);
+      navigateTo('editor');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [navigateTo]
+  );
+
   const handleCancelEditJob = useCallback(() => {
     setEditingJob(null);
+    setPrefillCustomerName(null);
+    clearSavedDraftTexts();
     const fresh = createEmptyBoardDesign(fonts, design.widthCm, design.heightCm);
     setDesign({
       ...fresh,
@@ -179,6 +306,8 @@ export function App() {
   }, [fonts, design.widthCm, design.heightCm, design.dpiMode, design.autoAlignOrigin, design.originMarginMm, design.nesting]);
 
   const handleResetCanvas = () => {
+    clearSavedDraftTexts();
+    setPrefillCustomerName(null);
     const nextDesign = createEmptyBoardDesign(fonts, design.widthCm, design.heightCm);
     setDesign({
       ...nextDesign,
@@ -263,6 +392,23 @@ export function App() {
     });
   };
 
+  if (pinLocked) {
+    return (
+      <PinLockScreen
+        onUnlocked={() => {
+          setPinLocked(false);
+          void reloadFonts();
+          void checkAppUpdate();
+        }}
+        onServerUrlUpdated={() => {
+          void checkAuthLock();
+          void reloadFonts();
+          void checkAppUpdate();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col">
       <header
@@ -286,73 +432,28 @@ export function App() {
                 href={ROUTE_PATHS.editor}
                 onClick={handleNavClick('editor')}
                 aria-current={activeRoute === 'editor' ? 'page' : undefined}
+                aria-pressed={activeRoute === 'editor'}
                 className="segment-btn inline-flex items-center px-3 py-2 text-xs sm:text-sm no-underline"
-                style={
-                  activeRoute === 'editor'
-                    ? {
-                        backgroundColor: 'var(--accent-bg)',
-                        color: 'var(--accent-text)',
-                        borderColor: 'var(--accent-bg)',
-                        fontWeight: 700,
-                      }
-                    : undefined
-                }
               >
-                Editor Papan
+                Editor
               </a>
               <a
                 href={ROUTE_PATHS['pc-station']}
                 onClick={handleNavClick('pc-station')}
                 aria-current={activeRoute === 'pc-station' ? 'page' : undefined}
+                aria-pressed={activeRoute === 'pc-station'}
                 className="segment-btn inline-flex items-center px-3 py-2 text-xs sm:text-sm no-underline"
-                style={
-                  activeRoute === 'pc-station'
-                    ? {
-                        backgroundColor: 'var(--accent-bg)',
-                        color: 'var(--accent-text)',
-                        borderColor: 'var(--accent-bg)',
-                        fontWeight: 700,
-                      }
-                    : undefined
-                }
               >
-                Stasiun PC
+                Antrean PC
               </a>
               <a
-                href={ROUTE_PATHS.fonts}
-                onClick={handleNavClick('fonts')}
-                aria-current={activeRoute === 'fonts' ? 'page' : undefined}
+                href={ROUTE_PATHS.settings}
+                onClick={handleNavClick('settings')}
+                aria-current={activeRoute === 'settings' ? 'page' : undefined}
+                aria-pressed={activeRoute === 'settings'}
                 className="segment-btn inline-flex items-center px-3 py-2 text-xs sm:text-sm no-underline"
-                style={
-                  activeRoute === 'fonts'
-                    ? {
-                        backgroundColor: 'var(--accent-bg)',
-                        color: 'var(--accent-text)',
-                        borderColor: 'var(--accent-bg)',
-                        fontWeight: 700,
-                      }
-                    : undefined
-                }
               >
-                Koleksi Font{fonts.length > 0 ? ` (${fonts.length})` : ''}
-              </a>
-              <a
-                href={ROUTE_PATHS.health}
-                onClick={handleNavClick('health')}
-                aria-current={activeRoute === 'health' ? 'page' : undefined}
-                className="segment-btn inline-flex items-center px-3 py-2 text-xs sm:text-sm no-underline"
-                style={
-                  activeRoute === 'health'
-                    ? {
-                        backgroundColor: 'var(--accent-bg)',
-                        color: 'var(--accent-text)',
-                        borderColor: 'var(--accent-bg)',
-                        fontWeight: 700,
-                      }
-                    : undefined
-                }
-              >
-                Server &amp; Diagnostik
+                Pengaturan{fonts.length > 0 ? ` (${fonts.length})` : ''}
               </a>
             </nav>
 
@@ -468,7 +569,7 @@ export function App() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => navigateTo('health')}
+                    onClick={() => navigateTo('settings', 'server')}
                     className="btn-secondary px-3.5 py-2 text-xs font-semibold"
                   >
                     Atur URL Server
@@ -502,6 +603,7 @@ export function App() {
                   lines={design.lines}
                   selectedLineId={selectedLineId}
                   fonts={fonts}
+                  nestingEnabled={Boolean(design.nesting?.enabled)}
                   onSelectLine={setSelectedLineId}
                   onAddLine={handleAddLine}
                   onDuplicateLine={handleDuplicateLine}
@@ -520,6 +622,11 @@ export function App() {
                   design={design}
                   templateKey={editingJob?.templateKey ?? 'custom'}
                   editingJob={editingJob}
+                  prefillCustomerName={prefillCustomerName}
+                  onJobCreated={() => {
+                    clearSavedDraftTexts();
+                    setPrefillCustomerName(null);
+                  }}
                   onJobUpdated={(updated) => {
                     setEditingJob({
                       id: updated.id,
@@ -540,28 +647,30 @@ export function App() {
           <PcStationView
             onNavigateToEditor={() => navigateTo('editor')}
             onEditJob={handleStartEditJob}
+            onDuplicateJob={handleDuplicateJob}
           />
         )}
 
-        {activeRoute === 'fonts' && (
-          <FontManagerView
+        {activeRoute === 'settings' && (
+          <SettingsView
+            initialSubTab={settingsSubTab}
             fonts={fonts}
-            status={fontsStatus}
-            errorMessage={fontsError}
+            fontsStatus={fontsStatus}
+            fontsError={fontsError}
             onRefreshFonts={reloadFonts}
-          />
-        )}
-
-        {activeRoute === 'health' && (
-          <SystemHealthView
             updateInfo={updateInfo}
             onUpdateInfoRefreshed={(info) => {
               setUpdateInfo(info);
               setDismissedUpdateBanner(false);
             }}
             onServerUrlChanged={() => {
+              void checkAuthLock();
               void reloadFonts();
               void checkAppUpdate();
+            }}
+            onLockNow={() => {
+              clearWorkshopPin();
+              setPinLocked(true);
             }}
           />
         )}

@@ -39,5 +39,11 @@ export function initializeSchema(db: SqliteDatabase): void {
 
     CREATE INDEX IF NOT EXISTS idx_jobs_status_created
       ON jobs(status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 }

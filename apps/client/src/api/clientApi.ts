@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type {
   AppUpdateInfoDto,
+  AuthStatusResponse,
   CreateJobRequest,
   FontCategory,
   FontDto,
@@ -9,6 +10,7 @@ import type {
   JobDto,
   JobStatus,
   NestingStats,
+  PurgeCutJobsResponse,
   UpdateJobRequest,
 } from '@styro/vector-engine';
 
@@ -20,6 +22,34 @@ export const CLIENT_APP_BUILD_TIMESTAMP =
   typeof __APP_BUILD_TIMESTAMP__ === 'number' ? __APP_BUILD_TIMESTAMP__ : 0;
 
 const SERVER_URL_STORAGE_KEY = 'styro_server_base_url';
+const WORKSHOP_PIN_STORAGE_KEY = 'styro_workshop_pin';
+export const PIN_REQUIRED_EVENT = 'styro:pin-required';
+
+export function getWorkshopPin(): string {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  return (window.localStorage.getItem(WORKSHOP_PIN_STORAGE_KEY) ?? '').trim();
+}
+
+export function setWorkshopPin(pin: string): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const clean = pin.trim();
+  if (clean) {
+    window.localStorage.setItem(WORKSHOP_PIN_STORAGE_KEY, clean);
+  } else {
+    window.localStorage.removeItem(WORKSHOP_PIN_STORAGE_KEY);
+  }
+}
+
+export function clearWorkshopPin(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.localStorage.removeItem(WORKSHOP_PIN_STORAGE_KEY);
+}
 
 export function isNativeCapacitorApp(): boolean {
   try {
@@ -88,6 +118,10 @@ export function resolveApiUrl(relativePath: string): string {
 function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set('ngrok-skip-browser-warning', 'true');
+  const pin = getWorkshopPin();
+  if (pin && !headers.has('x-workshop-pin')) {
+    headers.set('x-workshop-pin', pin);
+  }
   return fetch(url, { ...init, headers });
 }
 
@@ -125,7 +159,10 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
 
   if (!response.ok) {
     if (isJson) {
-      const errBody = (await response.json()) as { error?: string };
+      const errBody = (await response.json()) as { error?: string; code?: string };
+      if (response.status === 401 && errBody.code === 'PIN_REQUIRED' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(PIN_REQUIRED_EVENT));
+      }
       throw new Error(errBody.error || `Permintaan gagal (HTTP ${response.status})`);
     }
     throw new Error(`Permintaan gagal (HTTP ${response.status})`);
@@ -332,20 +369,85 @@ export async function generateJobTap(
   return parseJsonOrThrow<GeneratedTapResponse>(res);
 }
 
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  const res = await apiFetch(resolveApiUrl('/api/auth/status'), {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  return parseJsonOrThrow<AuthStatusResponse>(res);
+}
+
+export async function verifyWorkshopPin(pin: string): Promise<AuthStatusResponse> {
+  const res = await apiFetch(resolveApiUrl('/api/auth/verify'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ pin }),
+  });
+  const data = await parseJsonOrThrow<{ ok: boolean; status: AuthStatusResponse }>(res);
+  return data.status;
+}
+
+export async function saveWorkshopPin(params: {
+  currentPin?: string;
+  newPin: string;
+}): Promise<AuthStatusResponse> {
+  const res = await apiFetch(resolveApiUrl('/api/auth/pin'), {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonOrThrow<{ status: AuthStatusResponse }>(res);
+  return data.status;
+}
+
+export async function disableWorkshopPin(currentPin: string): Promise<AuthStatusResponse> {
+  const res = await apiFetch(resolveApiUrl('/api/auth/pin'), {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ currentPin }),
+  });
+  const data = await parseJsonOrThrow<{ status: AuthStatusResponse }>(res);
+  return data.status;
+}
+
+export async function purgeCutJobs(olderThanDays: number): Promise<PurgeCutJobsResponse> {
+  const res = await apiFetch(
+    resolveApiUrl(`/api/jobs/cut?olderThanDays=${encodeURIComponent(String(olderThanDays))}`),
+    {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    }
+  );
+  return parseJsonOrThrow<PurgeCutJobsResponse>(res);
+}
+
 export function getJobThumbnailUrl(
   jobId: string,
   sheetNumber = 1,
   cacheKey?: string
 ): string {
   const vParam = cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : '';
+  const pin = getWorkshopPin();
+  const pinParam = pin ? `&pin=${encodeURIComponent(pin)}` : '';
   return resolveApiUrl(
-    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}${vParam}`
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=90&preview=1&sheet=${sheetNumber}${vParam}${pinParam}`
   );
 }
 
 export function getJobSvgDownloadUrl(jobId: string, dpi: '90' | '96', sheetNumber = 1): string {
+  const pin = getWorkshopPin();
+  const pinParam = pin ? `&pin=${encodeURIComponent(pin)}` : '';
   return resolveApiUrl(
-    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=${dpi}&download=1&sheet=${sheetNumber}`
+    `/api/jobs/${encodeURIComponent(jobId)}/svg?dpi=${dpi}&download=1&sheet=${sheetNumber}${pinParam}`
   );
 }
 

@@ -6,6 +6,7 @@ import {
   generateJobTap,
   getJobSvgDownloadUrl,
   getJobThumbnailUrl,
+  purgeCutJobs,
   triggerTextFileDownload,
   updateJobStatus,
 } from '../api/clientApi';
@@ -17,10 +18,15 @@ import {
 import { TapPreviewModal } from './TapPreviewModal';
 
 type FilterTab = 'all' | 'ready' | 'cut';
+type PcDpiPreference = '90' | '96';
+
+const PC_DPI_STORAGE_KEY = 'styro_pc_default_dpi_v1';
+const PC_SHOW_TAP_STORAGE_KEY = 'styro_pc_show_tap_beta_v1';
 
 interface PcStationViewProps {
   onNavigateToEditor: () => void;
   onEditJob: (job: JobDto) => void;
+  onDuplicateJob: (job: JobDto) => void;
 }
 
 interface PreviewModalState {
@@ -43,16 +49,35 @@ function formatDateTimeId(isoString: string | null): string {
   });
 }
 
-export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewProps) {
+function loadDefaultDpi(): PcDpiPreference {
+  if (typeof window === 'undefined') return '90';
+  return window.localStorage.getItem(PC_DPI_STORAGE_KEY) === '96' ? '96' : '90';
+}
+
+function loadShowTapBeta(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.localStorage.getItem(PC_SHOW_TAP_STORAGE_KEY) === '1';
+}
+
+export function PcStationView({
+  onNavigateToEditor,
+  onEditJob,
+  onDuplicateJob,
+}: PcStationViewProps) {
   const [jobs, setJobs] = useState<JobDto[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [defaultDpi, setDefaultDpi] = useState<PcDpiPreference>(loadDefaultDpi);
+  const [showTapBeta, setShowTapBeta] = useState<boolean>(loadShowTapBeta);
   const [gcodeConfig, setGcodeConfig] = useState<GCodeExporterConfig>(loadSavedGCodeConfig);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showPurgePanel, setShowPurgePanel] = useState<boolean>(false);
+  const [purging, setPurging] = useState<boolean>(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [tapModal, setTapModal] = useState<PreviewModalState | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -90,6 +115,50 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
   const handleUpdateGcodeConfig = (next: GCodeExporterConfig) => {
     setGcodeConfig(next);
     saveGCodeConfig(next);
+  };
+
+  const handleChangeDefaultDpi = (dpi: PcDpiPreference) => {
+    setDefaultDpi(dpi);
+    window.localStorage.setItem(PC_DPI_STORAGE_KEY, dpi);
+  };
+
+  const handleToggleTapBeta = (enabled: boolean) => {
+    setShowTapBeta(enabled);
+    window.localStorage.setItem(PC_SHOW_TAP_STORAGE_KEY, enabled ? '1' : '0');
+  };
+
+  const handleDownloadAllSheets = (job: JobDto, totalSheets: number) => {
+    setActionError(null);
+    for (let sheet = 1; sheet <= totalSheets; sheet++) {
+      window.setTimeout(() => {
+        const link = document.createElement('a');
+        link.href = getJobSvgDownloadUrl(job.id, defaultDpi, sheet);
+        link.download = '';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }, (sheet - 1) * 350);
+    }
+  };
+
+  const handlePurgeCutJobs = async (olderThanDays: number) => {
+    setPurging(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const res = await purgeCutJobs(olderThanDays);
+      setShowPurgePanel(false);
+      await loadJobs(true);
+      setActionMessage(
+        res.deletedCount > 0
+          ? `Berhasil membersihkan ${res.deletedCount} antrean yang sudah dipotong.`
+          : 'Tidak ada antrean sudah dipotong yang memenuhi rentang waktu tersebut.'
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal membersihkan antrean lama.');
+    } finally {
+      setPurging(false);
+    }
   };
 
   const counts = useMemo(() => {
@@ -184,12 +253,33 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
               Antrean Produksi Komputer CNC (/pc-station)
             </h2>
             <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              Unduh file .svg siap potong (90 DPI untuk Inkscape lama, 96 DPI untuk Inkscape baru)
-              atau .tap G-Code Beta langsung dari komputer bengkel.
+              Unduh file .svg siap potong sesuai versi Inkscape komputer bengkel.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5" role="group" aria-label="Pilih default DPI Inkscape">
+              <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                DPI Inkscape:
+              </span>
+              <button
+                type="button"
+                aria-pressed={defaultDpi === '90'}
+                onClick={() => handleChangeDefaultDpi('90')}
+                className="segment-btn px-2.5 py-1.5 text-xs min-h-[38px]"
+              >
+                90 DPI (Lama)
+              </button>
+              <button
+                type="button"
+                aria-pressed={defaultDpi === '96'}
+                onClick={() => handleChangeDefaultDpi('96')}
+                className="segment-btn px-2.5 py-1.5 text-xs min-h-[38px]"
+              >
+                96 DPI (Baru)
+              </button>
+            </div>
+
             <label
               htmlFor="pc-auto-refresh"
               className="flex items-center gap-2 min-h-[44px] text-xs sm:text-sm font-medium"
@@ -202,6 +292,20 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
                 className="w-4 h-4"
               />
               <span>Auto-segarkan (30 dtk)</span>
+            </label>
+
+            <label
+              htmlFor="pc-show-tap-beta"
+              className="flex items-center gap-2 min-h-[44px] text-xs sm:text-sm font-medium"
+            >
+              <input
+                id="pc-show-tap-beta"
+                type="checkbox"
+                checked={showTapBeta}
+                onChange={(e) => handleToggleTapBeta(e.target.checked)}
+                className="w-4 h-4"
+              />
+              <span>Fitur .tap (Beta)</span>
             </label>
 
             <button
@@ -219,7 +323,7 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
           className="flex flex-col md:flex-row md:items-end justify-between gap-3 pt-3 border-t"
           style={{ borderColor: 'var(--border-panel)' }}
         >
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter status antrean">
+          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter status antrean">
             <button
               type="button"
               role="tab"
@@ -247,6 +351,16 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
             >
               Sudah Dipotong ({counts.cut})
             </button>
+
+            {counts.cut > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPurgePanel((prev) => !prev)}
+                className="btn-secondary px-3 py-2 text-xs font-semibold"
+              >
+                {showPurgePanel ? 'Tutup Pembersih' : 'Bersihkan Sudah Dipotong'}
+              </button>
+            )}
           </div>
 
           <div className="w-full md:w-72">
@@ -264,6 +378,54 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
           </div>
         </div>
 
+        {showPurgePanel && counts.cut > 0 && (
+          <div
+            className="rounded-lg border p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-panel)',
+            }}
+          >
+            <span className="font-semibold">
+              Hapus riwayat antrean yang berstatus Sudah Dipotong untuk menghemat ruang disk:
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={purging}
+                onClick={() => void handlePurgeCutJobs(7)}
+                className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+              >
+                &gt; 7 Hari
+              </button>
+              <button
+                type="button"
+                disabled={purging}
+                onClick={() => void handlePurgeCutJobs(30)}
+                className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+              >
+                &gt; 30 Hari
+              </button>
+              <button
+                type="button"
+                disabled={purging}
+                onClick={() => void handlePurgeCutJobs(0)}
+                className="btn-danger px-3 py-1.5 text-xs font-bold"
+              >
+                Semua Sudah Dipotong
+              </button>
+              <button
+                type="button"
+                disabled={purging}
+                onClick={() => setShowPurgePanel(false)}
+                className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        )}
+
         {lastSyncedAt && (
           <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
             Sinkronisasi terakhir: {formatDateTimeId(lastSyncedAt)}
@@ -271,7 +433,23 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
         )}
       </section>
 
-      <GCodeSettingsPanel config={gcodeConfig} onChange={handleUpdateGcodeConfig} />
+      {showTapBeta && (
+        <GCodeSettingsPanel config={gcodeConfig} onChange={handleUpdateGcodeConfig} />
+      )}
+
+      {actionMessage && (
+        <div
+          role="status"
+          className="rounded-xl border px-4 py-3 text-sm font-medium"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            color: 'var(--status-ok-text)',
+            borderColor: 'var(--status-ok-border)',
+          }}
+        >
+          {actionMessage}
+        </div>
+      )}
 
       {actionError && (
         <div
@@ -447,40 +625,46 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
 
                 <div className="flex flex-wrap gap-2">
                   <a
-                    href={getJobSvgDownloadUrl(job.id, '90', activeSheet)}
+                    href={getJobSvgDownloadUrl(job.id, defaultDpi, activeSheet)}
                     download
-                    className="btn-primary inline-flex items-center justify-center px-3.5 py-2 text-xs sm:text-sm font-bold no-underline"
+                    className="btn-primary inline-flex items-center justify-center px-4 py-2 text-xs sm:text-sm font-bold no-underline"
                   >
-                    Download .svg (90 DPI){totalSheets > 1 ? ` L${activeSheet}` : ''}
+                    Download .svg ({defaultDpi} DPI){totalSheets > 1 ? ` L${activeSheet}` : ''}
                   </a>
 
-                  <a
-                    href={getJobSvgDownloadUrl(job.id, '96', activeSheet)}
-                    download
-                    className="btn-secondary inline-flex items-center justify-center px-3.5 py-2 text-xs sm:text-sm font-semibold no-underline"
-                  >
-                    Download .svg (96 DPI){totalSheets > 1 ? ` L${activeSheet}` : ''}
-                  </a>
+                  {totalSheets > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadAllSheets(job, totalSheets)}
+                      className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                    >
+                      Download Semua ({totalSheets} Lembar)
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handleDownloadTap(job, activeSheet)}
-                    className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
-                  >
-                    {isBusy
-                      ? 'Memproses...'
-                      : `Download .tap (Beta)${totalSheets > 1 ? ` L${activeSheet}` : ''}`}
-                  </button>
+                  {showTapBeta && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDownloadTap(job, activeSheet)}
+                        className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                      >
+                        {isBusy
+                          ? 'Memproses...'
+                          : `Download .tap (Beta)${totalSheets > 1 ? ` L${activeSheet}` : ''}`}
+                      </button>
 
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handlePreviewTap(job, activeSheet)}
-                    className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
-                  >
-                    Pratinjau .tap
-                  </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handlePreviewTap(job, activeSheet)}
+                        className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                      >
+                        Pratinjau .tap
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 <div
@@ -495,6 +679,14 @@ export function PcStationView({ onNavigateToEditor, onEditJob }: PcStationViewPr
                       className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
                     >
                       Edit Desain
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => onDuplicateJob(job)}
+                      className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                    >
+                      Duplikat
                     </button>
                     <button
                       type="button"

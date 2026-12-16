@@ -7,13 +7,16 @@ import { serverConfig, type ServerPathsConfig } from './config.js';
 import type { SqliteDatabase } from './db/connection.js';
 import { HttpError } from './httpError.js';
 import { createAppUpdateRouter } from './routes/appUpdate.js';
+import { createAuthRouter } from './routes/auth.js';
 import { createFontsRouter } from './routes/fonts.js';
 import { createHealthRouter } from './routes/health.js';
 import { createJobsRouter } from './routes/jobs.js';
+import { AuthService, createPinAuthMiddleware } from './services/authService.js';
 import { FontService } from './services/fontService.js';
 import { JobService } from './services/jobService.js';
 
 export interface AppServices {
+  authService: AuthService;
   fontService: FontService;
   jobService: JobService;
 }
@@ -24,6 +27,8 @@ export function createApp(
 ): { app: Express; services: AppServices } {
   const app = express();
 
+  const authService = new AuthService(db);
+  const pinAuth = createPinAuthMiddleware(authService);
   const fontService = new FontService(db, cfg);
   fontService.seedBuiltinFonts();
   const jobService = new JobService(db, cfg, fontService);
@@ -31,13 +36,14 @@ export function createApp(
   app.use(cors());
   app.use(express.json({ limit: '10mb' }));
 
-  app.use('/storage/fonts', express.static(cfg.fontsDir));
-  app.use('/storage/svgs', express.static(cfg.svgsDir));
-
   app.use('/api/app', createAppUpdateRouter(cfg));
+  app.use('/api/auth', createAuthRouter(authService));
   app.use('/api/health', createHealthRouter(db));
-  app.use('/api/fonts', createFontsRouter(fontService, cfg));
-  app.use('/api/jobs', createJobsRouter(jobService));
+
+  app.use('/storage/fonts', pinAuth, express.static(cfg.fontsDir));
+  app.use('/storage/svgs', pinAuth, express.static(cfg.svgsDir));
+  app.use('/api/fonts', pinAuth, createFontsRouter(fontService, cfg));
+  app.use('/api/jobs', pinAuth, createJobsRouter(jobService));
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({
@@ -87,6 +93,6 @@ export function createApp(
 
   return {
     app,
-    services: { fontService, jobService },
+    services: { authService, fontService, jobService },
   };
 }

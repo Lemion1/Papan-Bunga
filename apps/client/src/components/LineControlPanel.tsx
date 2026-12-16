@@ -25,6 +25,7 @@ interface LineControlPanelProps {
   lines: TextLineSpec[];
   selectedLineId: string | null;
   fonts: FontDto[];
+  nestingEnabled: boolean;
   onSelectLine: (lineId: string) => void;
   onAddLine: () => void;
   onDuplicateLine: (lineId: string) => void;
@@ -49,6 +50,7 @@ export function LineControlPanel({
   lines,
   selectedLineId,
   fonts,
+  nestingEnabled,
   onSelectLine,
   onAddLine,
   onDuplicateLine,
@@ -57,6 +59,7 @@ export function LineControlPanel({
   onUpdateLine,
 }: LineControlPanelProps) {
   const [caseModeByLine, setCaseModeByLine] = useState<Record<string, TextCaseMode>>({});
+  const [showPositionControls, setShowPositionControls] = useState<boolean>(false);
 
   const activeIndex = Math.max(
     0,
@@ -682,78 +685,146 @@ export function LineControlPanel({
           )}
         </div>
 
+        <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-panel)' }}>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="line-outline-offset-mm" className="text-sm font-semibold">
+              Tebalkan Outline / Kompensasi Kawat (mm)
+            </label>
+            <span className="font-mono text-sm font-bold">
+              {(activeLine.outlineOffsetMm ?? 0) > 0.01
+                ? `+${(activeLine.outlineOffsetMm ?? 0).toFixed(1)} mm`
+                : '0.0 mm (Asli)'}
+            </span>
+          </div>
+          <input
+            id="line-outline-offset-mm"
+            type="range"
+            min={0}
+            max={2.0}
+            step={0.1}
+            value={activeLine.outlineOffsetMm ?? 0}
+            onChange={(e) =>
+              onUpdateLine(activeLine.id, { outlineOffsetMm: Number(e.target.value) })
+            }
+            className="studio-slider w-full"
+          />
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            Tambahkan 0.3 s/d 1.0 mm bila hasil potong kawat/router terasa terlalu kurus pada huruf kecil.
+          </p>
+        </div>
+
         <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-panel)' }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-semibold">Posisi Baris di Papan</span>
-            <label
-              htmlFor="line-align-center"
-              className="flex items-center gap-2 min-h-[44px] text-sm font-medium"
-            >
-              <input
-                id="line-align-center"
-                type="checkbox"
-                checked={activeLine.alignCenter}
-                onChange={(e) => onUpdateLine(activeLine.id, { alignCenter: e.target.checked })}
-                className="w-5 h-5"
-              />
-              <span>Rata Tengah Otomatis</span>
-            </label>
+            <div>
+              <span className="block text-sm font-semibold">Posisi Baris di Papan</span>
+              {nestingEnabled && !showPositionControls && (
+                <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Mode Hemat Bahan aktif: posisi disusun otomatis saat potong.
+                </span>
+              )}
+            </div>
+            {nestingEnabled ? (
+              <button
+                type="button"
+                aria-expanded={showPositionControls}
+                onClick={() => setShowPositionControls((prev) => !prev)}
+                className="btn-secondary px-3 py-1.5 text-xs font-semibold"
+              >
+                {showPositionControls
+                  ? 'Tutup Posisi Desain'
+                  : 'Atur Posisi Desain Papan (Opsional)'}
+              </button>
+            ) : (
+              <label
+                htmlFor="line-align-center"
+                className="flex items-center gap-2 min-h-[44px] text-sm font-medium"
+              >
+                <input
+                  id="line-align-center"
+                  type="checkbox"
+                  checked={activeLine.alignCenter}
+                  onChange={(e) => onUpdateLine(activeLine.id, { alignCenter: e.target.checked })}
+                  className="w-5 h-5"
+                />
+                <span>Rata Tengah Otomatis</span>
+              </label>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="line-pos-x"
-                className="block text-xs font-semibold mb-1"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Posisi X (mm)
-              </label>
-              <NumberField
-                id="line-pos-x"
-                allowNegative
-                disabled={activeLine.alignCenter}
-                value={activeLine.xMm}
-                onValueChange={(val) => onUpdateLine(activeLine.id, { xMm: val })}
-                className="field-input font-mono"
-              />
-            </div>
+          {(!nestingEnabled || showPositionControls) && (
+            <div className="space-y-2">
+              {nestingEnabled && (
+                <label
+                  htmlFor="line-align-center"
+                  className="flex items-center gap-2 min-h-[44px] text-sm font-medium"
+                >
+                  <input
+                    id="line-align-center"
+                    type="checkbox"
+                    checked={activeLine.alignCenter}
+                    onChange={(e) => onUpdateLine(activeLine.id, { alignCenter: e.target.checked })}
+                    className="w-5 h-5"
+                  />
+                  <span>Rata Tengah Otomatis</span>
+                </label>
+              )}
 
-            <div>
-              <label
-                htmlFor="line-pos-y"
-                className="block text-xs font-semibold mb-1"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Posisi Y dari Atas (mm)
-              </label>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Geser baris ke atas 10 mm"
-                  onClick={() => onUpdateLine(activeLine.id, { yMm: activeLine.yMm - 10 })}
-                  className="btn-secondary min-w-[44px] font-bold"
-                >
-                  -
-                </button>
-                <NumberField
-                  id="line-pos-y"
-                  allowNegative
-                  value={activeLine.yMm}
-                  onValueChange={(val) => onUpdateLine(activeLine.id, { yMm: val })}
-                  className="field-input font-mono"
-                />
-                <button
-                  type="button"
-                  aria-label="Geser baris ke bawah 10 mm"
-                  onClick={() => onUpdateLine(activeLine.id, { yMm: activeLine.yMm + 10 })}
-                  className="btn-secondary min-w-[44px] font-bold"
-                >
-                  +
-                </button>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="line-pos-x"
+                    className="block text-xs font-semibold mb-1"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Posisi X (mm)
+                  </label>
+                  <NumberField
+                    id="line-pos-x"
+                    allowNegative
+                    disabled={activeLine.alignCenter}
+                    value={activeLine.xMm}
+                    onValueChange={(val) => onUpdateLine(activeLine.id, { xMm: val })}
+                    className="field-input font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="line-pos-y"
+                    className="block text-xs font-semibold mb-1"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Posisi Y dari Atas (mm)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="Geser baris ke atas 10 mm"
+                      onClick={() => onUpdateLine(activeLine.id, { yMm: activeLine.yMm - 10 })}
+                      className="btn-secondary min-w-[44px] font-bold"
+                    >
+                      -
+                    </button>
+                    <NumberField
+                      id="line-pos-y"
+                      allowNegative
+                      value={activeLine.yMm}
+                      onValueChange={(val) => onUpdateLine(activeLine.id, { yMm: val })}
+                      className="field-input font-mono"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Geser baris ke bawah 10 mm"
+                      onClick={() => onUpdateLine(activeLine.id, { yMm: activeLine.yMm + 10 })}
+                      className="btn-secondary min-w-[44px] font-bold"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </section>

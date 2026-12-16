@@ -15,6 +15,7 @@ import {
   type JobStatus,
   type NestingConfig,
   type NestingStats,
+  type PurgeCutJobsResponse,
   type TemplateKey,
   type TextLineSpec,
   type UpdateJobRequest,
@@ -218,6 +219,10 @@ export class JobService {
             ? Math.max(0.2, Number(bridgeRaw.overlapMm))
             : 1.2,
         },
+        outlineOffsetMm:
+          rawLine.outlineOffsetMm !== undefined && Number.isFinite(Number(rawLine.outlineOffsetMm))
+            ? Math.max(0, Math.min(2.5, Number(rawLine.outlineOffsetMm)))
+            : 0,
         xMm: Number.isFinite(Number(rawLine.xMm)) ? Number(rawLine.xMm) : 20,
         yMm: Number.isFinite(Number(rawLine.yMm)) ? Number(rawLine.yMm) : 40 + index * 140,
         alignCenter: rawLine.alignCenter !== undefined ? Boolean(rawLine.alignCenter) : false,
@@ -272,6 +277,8 @@ export class JobService {
     });
 
     (design as BoardDesignSpec & { sheetCount?: number }).sheetCount = compiled.sheetCount;
+
+    this.removeAllJobSvgFiles(jobId);
 
     const svg90Filename = `${jobId}-90dpi.svg`;
     const svg96Filename = `${jobId}-96dpi.svg`;
@@ -481,6 +488,18 @@ export class JobService {
     return this.updateJob(id, { status });
   }
 
+  private removeAllJobSvgFiles(jobId: string): void {
+    if (!fs.existsSync(this.cfg.svgsDir)) {
+      return;
+    }
+    const prefix = `${jobId}-`;
+    for (const file of fs.readdirSync(this.cfg.svgsDir)) {
+      if (file.startsWith(prefix) && file.endsWith('.svg')) {
+        fs.rmSync(path.join(this.cfg.svgsDir, file), { force: true });
+      }
+    }
+  }
+
   deleteJob(id: string): void {
     const row = this.db.prepare<JobRow>('SELECT * FROM jobs WHERE id = ?').get(id);
     if (!row) {
@@ -488,13 +507,49 @@ export class JobService {
     }
 
     this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
+    this.removeAllJobSvgFiles(id);
+  }
 
-    if (row.svg_90_path) {
-      fs.rmSync(path.join(this.cfg.svgsDir, row.svg_90_path), { force: true });
+  purgeCutJobs(olderThanDays = 0): PurgeCutJobsResponse {
+    if (!Number.isFinite(olderThanDays) || olderThanDays < 0 || olderThanDays > 3650) {
+      throw new HttpError(400, 'Rentang hari pembersihan harus antara 0 hingga 3650 hari.');
     }
-    if (row.svg_96_path) {
-      fs.rmSync(path.join(this.cfg.svgsDir, row.svg_96_path), { force: true });
+
+    const days = Math.floor(olderThanDays);
+    const rows = this.db
+      .prepare<Pick<JobRow, 'id' | 'cut_at' | 'updated_at' | 'created_at'>>(
+        "SELECT id, cut_at, updated_at, created_at FROM jobs WHERE status = 'cut'"
+      )
+      .all();
+
+    const cutoffMs = Date.now() - days * 86_400_000;
+    const toDeleteIds: string[] = [];
+
+    for (const row of rows) {
+      if (days === 0) {
+        toDeleteIds.push(row.id);
+        continue;
+      }
+      const rawTs = row.cut_at ?? row.updated_at ?? row.created_at;
+      const isoNormalized = rawTs.includes('T')
+        ? rawTs
+        : `${rawTs.replace(' ', 'T')}Z`;
+      const tsMs = Date.parse(isoNormalized);
+      if (Number.isFinite(tsMs) && tsMs <= cutoffMs) {
+        toDeleteIds.push(row.id);
+      }
     }
+
+    const delStmt = this.db.prepare('DELETE FROM jobs WHERE id = ?');
+    for (const jobId of toDeleteIds) {
+      delStmt.run(jobId);
+      this.removeAllJobSvgFiles(jobId);
+    }
+
+    return {
+      deletedCount: toDeleteIds.length,
+      olderThanDays: days,
+    };
   }
 
   getJobSvg(

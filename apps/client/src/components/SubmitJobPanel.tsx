@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { BoardDesignSpec, JobDto, TemplateKey } from '@styro/vector-engine';
 import {
   createProductionJob,
-  resolveApiUrl,
+  getJobSvgDownloadUrl,
   updateProductionJob,
   type CreateJobResponse,
 } from '../api/clientApi';
@@ -18,6 +18,8 @@ interface SubmitJobPanelProps {
   design: BoardDesignSpec;
   templateKey: TemplateKey;
   editingJob: EditingJobMeta | null;
+  prefillCustomerName?: string | null;
+  onJobCreated?: () => void;
   onJobUpdated: (job: JobDto) => void;
   onCancelEdit: () => void;
   onOpenPcStation: () => void;
@@ -35,11 +37,15 @@ export function SubmitJobPanel({
   design,
   templateKey,
   editingJob,
+  prefillCustomerName,
+  onJobCreated,
   onJobUpdated,
   onCancelEdit,
   onOpenPcStation,
 }: SubmitJobPanelProps) {
-  const [customerName, setCustomerName] = useState<string>(editingJob?.customerName ?? '');
+  const [customerName, setCustomerName] = useState<string>(
+    editingJob?.customerName ?? prefillCustomerName ?? ''
+  );
   const [eventDate, setEventDate] = useState<string>(editingJob?.eventDate ?? getTodayIsoDate);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -53,11 +59,14 @@ export function SubmitJobPanel({
     if (editingJob) {
       setCustomerName(editingJob.customerName);
       setEventDate(editingJob.eventDate);
+    } else if (prefillCustomerName) {
+      setCustomerName(prefillCustomerName);
+      setEventDate(getTodayIsoDate());
     } else {
       setCustomerName('');
       setEventDate(getTodayIsoDate());
     }
-  }, [editingJob?.id]);
+  }, [editingJob?.id, prefillCustomerName]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -90,6 +99,7 @@ export function SubmitJobPanel({
         setLastResult(response);
         setLastUpdatedJob(null);
         setCustomerName('');
+        onJobCreated?.();
       }
     } catch (err) {
       setErrorMessage(
@@ -117,6 +127,7 @@ export function SubmitJobPanel({
       });
       setLastResult(response);
       setLastUpdatedJob(null);
+      onJobCreated?.();
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Gagal menyimpan sebagai antrean baru.'
@@ -248,18 +259,15 @@ export function SubmitJobPanel({
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <a
-              href={resolveApiUrl(lastUpdatedJob.downloadSvg90Url)}
+              href={getJobSvgDownloadUrl(
+                lastUpdatedJob.id,
+                design.dpiMode === 'inkscape_96' ? '96' : '90',
+                1
+              )}
               download
               className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
             >
-              Unduh .svg (90 DPI)
-            </a>
-            <a
-              href={resolveApiUrl(lastUpdatedJob.downloadSvg96Url)}
-              download
-              className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
-            >
-              Unduh .svg (96 DPI)
+              Unduh .svg ({design.dpiMode === 'inkscape_96' ? '96 DPI' : '90 DPI'})
             </a>
             <button
               type="button"
@@ -303,18 +311,15 @@ export function SubmitJobPanel({
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <a
-              href={resolveApiUrl(lastResult.job.downloadSvg90Url)}
+              href={getJobSvgDownloadUrl(
+                lastResult.job.id,
+                design.dpiMode === 'inkscape_96' ? '96' : '90',
+                1
+              )}
               download
               className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
             >
-              Unduh .svg (90 DPI)
-            </a>
-            <a
-              href={resolveApiUrl(lastResult.job.downloadSvg96Url)}
-              download
-              className="btn-secondary inline-flex items-center px-3 py-1.5 text-xs font-semibold no-underline"
-            >
-              Unduh .svg (96 DPI)
+              Unduh .svg ({design.dpiMode === 'inkscape_96' ? '96 DPI' : '90 DPI'})
             </a>
             <button
               type="button"

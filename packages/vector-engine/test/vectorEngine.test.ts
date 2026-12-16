@@ -29,6 +29,7 @@ function makeLine(overrides: Partial<TextLineSpec>): TextLineSpec {
       verticalRatioPercent: 10,
       overlapMm: 1.2,
     },
+    outlineOffsetMm: overrides.outlineOffsetMm,
     xMm: overrides.xMm ?? 50,
     yMm: overrides.yMm ?? 50,
     alignCenter: overrides.alignCenter ?? true,
@@ -591,5 +592,49 @@ describe('@styro/vector-engine core rules', () => {
     });
     expect(svgSheet1).toContain('<path d="');
     expect(svgSheet2).toContain('<path d="');
+  });
+
+  it('mempertebal outline keluar (outlineOffsetMm) untuk kompensasi tebal kawat tanpa merusak lubang dalam huruf', () => {
+    const baseBoard = makeBoard([
+      makeLine({
+        text: 'O',
+        letterHeightCm: 10,
+        joinMode: 'normal',
+        outlineOffsetMm: 0,
+      }),
+    ]);
+    const thickBoard = makeBoard([
+      makeLine({
+        text: 'O',
+        letterHeightCm: 10,
+        joinMode: 'normal',
+        outlineOffsetMm: 1.0,
+      }),
+    ]);
+
+    const baseCompiled = compileBoardGeometry(baseBoard, registry, { applyNesting: false });
+    const thickCompiled = compileBoardGeometry(thickBoard, registry, { applyNesting: false });
+
+    expect(baseCompiled.paths).toHaveLength(1);
+    expect(thickCompiled.paths).toHaveLength(1);
+
+    const basePath = baseCompiled.paths[0]!;
+    const thickPath = thickCompiled.paths[0]!;
+
+    expect(thickPath.outerContours).toBe(1);
+    expect(thickPath.innerHoles).toBe(1);
+
+    // Penebalan 1.0 mm di tiap sisi memperlebar tinggi dan lebar sebesar ~2.0 mm.
+    expect(thickPath.boundsMm.width - basePath.boundsMm.width).toBeCloseTo(2.0, 0);
+    expect(thickPath.boundsMm.height - basePath.boundsMm.height).toBeCloseTo(2.0, 0);
+
+    // Karena huruf menebal ke dalam lubang juga, luas total terisi pada thickPath harus lebih besar.
+    const baseArea = computeAbsAreaMm2(basePath.pathDataMm);
+    const thickArea = computeAbsAreaMm2(thickPath.pathDataMm);
+    expect(thickArea).toBeGreaterThan(baseArea + 50);
+
+    const exportedSvg = exportBoardToSvg(thickBoard, registry);
+    expect(exportedSvg.toLowerCase()).not.toContain('<text');
+    expect(exportedSvg).toContain('<path d="');
   });
 });

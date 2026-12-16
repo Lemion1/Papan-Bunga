@@ -44,6 +44,7 @@ function buildLineCacheKey(line: TextLineSpec, boardWidthMm: number): string {
     line.arcAngleDeg,
     line.joinMode,
     line.joinMode === 'bridge' ? line.bridge : null,
+    line.outlineOffsetMm ?? 0,
     line.xMm,
     line.yMm,
     line.alignCenter,

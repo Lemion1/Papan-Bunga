@@ -319,4 +319,107 @@ describe('@styro/server API integration', () => {
     expect(apkRes.headers['content-type']).toContain('application/vnd.android.package-archive');
     expect(apkRes.headers['content-disposition']).toContain('.apk');
   });
+
+  it('mengamankan endpoint dengan PIN bengkel dan membersihkan pekerjaan yang sudah dipotong', async () => {
+    const sampleDesign = {
+      widthCm: 100,
+      heightCm: 50,
+      autoAlignOrigin: true,
+      originMarginMm: 10,
+      dpiMode: 'inkscape_90',
+      lines: [
+        {
+          id: 'l1',
+          text: 'UJI BERSIH',
+          fontId: 'builtin-franklin-heavy',
+          letterHeightCm: 10,
+          letterSpacingMm: 2,
+          arcAngleDeg: 0,
+          joinMode: 'bridge',
+          bridge: {
+            thicknessMm: 4,
+            positionMode: 'bottom',
+            verticalRatioPercent: 10,
+            overlapMm: 1.2,
+          },
+          outlineOffsetMm: 0.6,
+          xMm: 20,
+          yMm: 40,
+          alignCenter: false,
+        },
+      ],
+    };
+
+    // Buat 2 pekerjaan: 1 ready, 1 cut.
+    const jobReadyRes = await request(app)
+      .post('/api/jobs')
+      .send({
+        customerName: 'Masih Siap Potong',
+        eventDate: '2026-12-21',
+        design: sampleDesign,
+      })
+      .expect(201);
+    const readyId = jobReadyRes.body.job.id as string;
+
+    const jobCutRes = await request(app)
+      .post('/api/jobs')
+      .send({
+        customerName: 'Sudah Dipotong Lama',
+        eventDate: '2026-12-20',
+        design: sampleDesign,
+      })
+      .expect(201);
+    const cutId = jobCutRes.body.job.id as string;
+    await request(app).patch(`/api/jobs/${cutId}/status`).send({ status: 'cut' }).expect(200);
+
+    // Aktifkan PIN 123456.
+    const statusBefore = await request(app).get('/api/auth/status').expect(200);
+    expect(statusBefore.body.pinEnabled).toBe(false);
+
+    const setPinRes = await request(app)
+      .put('/api/auth/pin')
+      .send({ newPin: '123456' })
+      .expect(200);
+    expect(setPinRes.body.status.pinEnabled).toBe(true);
+    expect(setPinRes.body.status.pinSource).toBe('db');
+
+    // /api/health & /api/app/version tetap terbuka; /api/jobs & /api/fonts wajib PIN.
+    await request(app).get('/api/health').expect(200);
+    const unauthRes = await request(app).get('/api/jobs').expect(401);
+    expect(unauthRes.body.code).toBe('PIN_REQUIRED');
+    await request(app).get('/api/fonts').expect(401);
+    await request(app).get(`/api/jobs/${readyId}/svg?dpi=90`).expect(401);
+
+    // Verifikasi PIN salah vs benar.
+    await request(app).post('/api/auth/verify').send({ pin: '0000' }).expect(401);
+    await request(app).post('/api/auth/verify').send({ pin: '123456' }).expect(200);
+
+    // Akses lewat header x-workshop-pin dan query ?pin= untuk download/preview.
+    await request(app).get('/api/jobs').set('x-workshop-pin', '123456').expect(200);
+    await request(app).get(`/api/jobs/${readyId}/svg?dpi=90&pin=123456`).expect(200);
+
+    // Hapus semua job berstatus 'cut' via DELETE /api/jobs/cut?olderThanDays=0.
+    const purgeRes = await request(app)
+      .delete('/api/jobs/cut?olderThanDays=0')
+      .set('x-workshop-pin', '123456')
+      .expect(200);
+    expect(purgeRes.body.deletedCount).toBe(1);
+
+    const remainingJobs = await request(app)
+      .get('/api/jobs')
+      .set('x-workshop-pin', '123456')
+      .expect(200);
+    expect(remainingJobs.body.jobs).toHaveLength(1);
+    expect(remainingJobs.body.jobs[0].id).toBe(readyId);
+
+    // Matikan PIN dan bersihkan job uji.
+    await request(app).delete('/api/auth/pin').send({ currentPin: '9999' }).expect(401);
+    const disableRes = await request(app)
+      .delete('/api/auth/pin')
+      .send({ currentPin: '123456' })
+      .expect(200);
+    expect(disableRes.body.status.pinEnabled).toBe(false);
+
+    await request(app).delete(`/api/jobs/${readyId}`).expect(200);
+  });
 });

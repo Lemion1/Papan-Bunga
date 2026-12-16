@@ -73,6 +73,16 @@ export function createJobsRouter(jobService: JobService): Router {
     }
   });
 
+  router.delete('/cut', (req, res, next) => {
+    try {
+      const olderThanDays = parseOptionalNumber(req.query.olderThanDays) ?? 0;
+      const result = jobService.purgeCutJobs(olderThanDays);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.delete('/:id', (req, res, next) => {
     try {
       jobService.deleteJob(req.params.id);
