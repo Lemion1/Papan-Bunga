@@ -2,7 +2,7 @@ export type DpiMode = 'inkscape_90' | 'inkscape_96';
 
 export type JoinMode = 'normal' | 'bridge' | 'weld';
 
-export type BridgeVerticalPosition = 'bottom' | 'middle' | 'custom';
+export type BridgeVerticalPosition = 'auto' | 'bottom' | 'middle' | 'custom';
 
 export type HeightMetricMode = 'capHeight' | 'emSize';
 
@@ -56,6 +56,11 @@ export interface TextLineSpec {
 
 export type NestingStartCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
+export interface NestingPieceOffsetMm {
+  dxMm: number;
+  dyMm: number;
+}
+
 export interface NestingConfig {
   enabled: boolean;
   partGapMm: number;
@@ -64,6 +69,7 @@ export interface NestingConfig {
   startCorner?: NestingStartCorner;
   startOffsetXCm?: number;
   startOffsetYCm?: number;
+  pieceOffsets?: Record<string, NestingPieceOffsetMm>;
 }
 
 export interface NestingStats {
@@ -87,6 +93,7 @@ export interface BoardDesignSpec {
 }
 
 export interface CompiledPathEntry {
+  pieceKey?: string;
   lineId: string;
   wordIndex: number;
   sheetIndex: number;

@@ -1012,4 +1012,151 @@ describe('@styro/vector-engine core rules', () => {
     expect(normalWithAmpersand.paths[0]!.boundsMm.height).toBeCloseTo(100, 0);
     expect(normalWithAmpersand.paths[0]!.boundsMm.width).toBeCloseTo(400, 0);
   });
+
+  it('memilih posisi bridge terdekat pada mode auto (lebih singkat dari bawah mutlak)', () => {
+    const autoCompiled = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'auto-tb',
+          text: 'TB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          letterSpacingMm: 5,
+          bridge: {
+            thicknessMm: 4,
+            positionMode: 'auto',
+            verticalRatioPercent: 10,
+            overlapMm: 1.2,
+          },
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    const bottomCompiled = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'bottom-tb',
+          text: 'TB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          letterSpacingMm: 5,
+          bridge: {
+            thicknessMm: 4,
+            positionMode: 'bottom',
+            verticalRatioPercent: 10,
+            overlapMm: 1.2,
+          },
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    expect(autoCompiled.paths).toHaveLength(1);
+    expect(autoCompiled.paths[0]!.outerContours).toBe(1);
+    expect(autoCompiled.paths[0]!.innerHoles).toBe(2);
+
+    // Pada pasangan "TB", celah atas di palang T jauh lebih rapat dibanding batang T di bawah.
+    const autoArea = computeAbsAreaMm2(autoCompiled.paths[0]!.pathDataMm);
+    const bottomArea = computeAbsAreaMm2(bottomCompiled.paths[0]!.pathDataMm);
+    expect(autoArea).toBeLessThan(bottomArea - 20);
+  });
+
+  it('tidak mengecilkan tinggi huruf saat ada huruf descender (g, y) yang turun di bawah baseline', () => {
+    const withDescenders = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'desc-bridge',
+          text: 'AB gy',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          targetWidthCm: 80,
+          bridge: {
+            thicknessMm: 4,
+            lengthMm: 6,
+            positionMode: 'auto',
+            verticalRatioPercent: 10,
+            overlapMm: 1.2,
+          },
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    expect(withDescenders.paths).toHaveLength(2);
+    expect(withDescenders.paths[0]!.boundsMm.height).toBeCloseTo(100, 0);
+
+    const normalWithG = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'desc-normal',
+          text: 'Hg',
+          joinMode: 'normal',
+          letterHeightCm: 10,
+          targetWidthCm: 40,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+    expect(normalWithG.paths).toHaveLength(2);
+    expect(normalWithG.paths[0]!.boundsMm.height).toBeCloseTo(100, 0);
+  });
+
+  it('menggeser potongan secara presisi pada Pola Potong lewat nesting.pieceOffsets', () => {
+    const baseBoard = makeBoard(
+      [
+        makeLine({
+          id: 'po-1',
+          text: 'AB OB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+        }),
+      ],
+      {
+        widthCm: 100,
+        heightCm: 50,
+        originMarginMm: 10,
+        nesting: {
+          enabled: true,
+          partGapMm: 6,
+          allowRotation: false,
+          straightenArcPieces: true,
+          startCorner: 'bottom-left',
+        },
+      }
+    );
+
+    const baseCompiled = compileBoardGeometry(baseBoard, registry, { applyNesting: true });
+    expect(baseCompiled.paths).toHaveLength(2);
+    const targetPieceKey = baseCompiled.paths[1]!.pieceKey!;
+    expect(targetPieceKey).toBeTruthy();
+
+    const shiftedBoard = makeBoard(baseBoard.lines, {
+      ...baseBoard,
+      nesting: {
+        ...baseBoard.nesting!,
+        pieceOffsets: {
+          [targetPieceKey]: { dxMm: 35, dyMm: -22 },
+        },
+      },
+    });
+    const shiftedCompiled = compileBoardGeometry(shiftedBoard, registry, { applyNesting: true });
+    expect(shiftedCompiled.paths[1]!.boundsMm.x).toBeCloseTo(
+      baseCompiled.paths[1]!.boundsMm.x + 35,
+      1
+    );
+    expect(shiftedCompiled.paths[1]!.boundsMm.y).toBeCloseTo(
+      baseCompiled.paths[1]!.boundsMm.y - 22,
+      1
+    );
+
+    const svg = exportBoardToSvg(shiftedBoard, registry, { applyNesting: true });
+    expect(svg).toContain('<path d="');
+    const tap = exportBoardToGCode(shiftedBoard, registry);
+    expect(tap).toContain('G21');
+  });
 });

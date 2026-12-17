@@ -1,7 +1,7 @@
 import type paper from 'paper';
 import type { FontRegistry } from './fontLoader.js';
 import { buildTextLineItems, serializeLineEntry } from './lineBuilder.js';
-import { DEFAULT_NESTING_CONFIG, packPiecesForCutting } from './nestingPacker.js';
+import { DEFAULT_NESTING_CONFIG, makeNestingPieceKey, packPiecesForCutting } from './nestingPacker.js';
 import { createHeadlessPaperScope } from './paperScope.js';
 import type {
   BoardDesignSpec,
@@ -71,6 +71,7 @@ export function compileBoardGeometry(
 
   try {
     const rawItems: Array<{
+      pieceKey?: string;
       lineId: string;
       wordIndex: number;
       item: paper.PathItem;
@@ -80,6 +81,13 @@ export function compileBoardGeometry(
     }> = [];
 
     const lineCache = getRegistryLineCache(registry);
+    const partCounters = new Map<string, number>();
+    const nextPieceKey = (lineId: string, wordIndex: number): string => {
+      const counterKey = `${lineId}:${wordIndex}`;
+      const idx = partCounters.get(counterKey) ?? 0;
+      partCounters.set(counterKey, idx + 1);
+      return makeNestingPieceKey(lineId, wordIndex, idx);
+    };
 
     for (const line of design.lines) {
       const cacheKey = buildLineCacheKey(line, boardWidthMm);
@@ -90,6 +98,7 @@ export function compileBoardGeometry(
         lineCache.set(cacheKey, cachedEntries);
         for (const cached of cachedEntries) {
           rawItems.push({
+            pieceKey: nextPieceKey(line.id, cached.wordIndex),
             lineId: line.id,
             wordIndex: cached.wordIndex,
             item: new scope.CompoundPath(cached.pathData),
@@ -110,6 +119,7 @@ export function compileBoardGeometry(
           averageTangentDeg: entry.averageTangentDeg,
         });
         rawItems.push({
+          pieceKey: nextPieceKey(built.lineId, entry.wordIndex),
           lineId: built.lineId,
           wordIndex: entry.wordIndex,
           item: entry.item,
@@ -166,7 +176,14 @@ export function compileBoardGeometry(
     }
 
     const compiledPaths: CompiledPathEntry[] = finalItems.map((entry) =>
-      serializeLineEntry(entry.lineId, entry.wordIndex, entry.item, entry.rotated90, entry.sheetIndex)
+      serializeLineEntry(
+        entry.lineId,
+        entry.wordIndex,
+        entry.item,
+        entry.rotated90,
+        entry.sheetIndex,
+        entry.pieceKey
+      )
     );
 
     const sheetCount = nestingStats ? nestingStats.sheetCount : 1;

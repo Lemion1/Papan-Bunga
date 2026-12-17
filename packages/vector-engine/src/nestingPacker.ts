@@ -12,7 +12,12 @@ export const DEFAULT_NESTING_CONFIG: NestingConfig = {
   startOffsetYCm: 0,
 };
 
+export function makeNestingPieceKey(lineId: string, wordIndex: number, partIndex = 0): string {
+  return `${lineId}:w${wordIndex}:${partIndex}`;
+}
+
 export interface NestablePiece {
+  pieceKey?: string;
   lineId: string;
   wordIndex: number;
   item: paper.PathItem;
@@ -413,6 +418,22 @@ export function packPiecesForCutting(
       rotated90: chosenPlacement.rotated90,
       sheetIndex: chosenSheet.sheetIndex,
     });
+  }
+
+  const pieceOffsets = params.config.pieceOffsets;
+  if (pieceOffsets) {
+    for (const p of packed) {
+      if (!p.pieceKey) continue;
+      const delta = pieceOffsets[p.pieceKey];
+      if (
+        delta &&
+        Number.isFinite(delta.dxMm) &&
+        Number.isFinite(delta.dyMm) &&
+        (Math.abs(delta.dxMm) > 0.01 || Math.abs(delta.dyMm) > 0.01)
+      ) {
+        p.item.translate(new scope.Point(delta.dxMm, delta.dyMm));
+      }
+    }
   }
 
   const firstSheetPieces = packed.filter((p) => p.sheetIndex === 0);

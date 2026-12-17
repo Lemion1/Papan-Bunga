@@ -47,6 +47,20 @@ interface DragSession {
   pxPerMmY: number;
 }
 
+interface PieceDragSession {
+  pieceKey: string;
+  startClientX: number;
+  startClientY: number;
+  initialDxMm: number;
+  initialDyMm: number;
+  minDeltaXMm: number;
+  maxDeltaXMm: number;
+  minDeltaYMm: number;
+  maxDeltaYMm: number;
+  pxPerMmX: number;
+  pxPerMmY: number;
+}
+
 export function LiveVectorPreview({
   design,
   registry,
@@ -61,8 +75,10 @@ export function LiveVectorPreview({
   const [wireframeMode, setWireframeMode] = useState<boolean>(false);
   const [zoom, setZoom] = useState<number>(1);
   const [activeSheetIndex, setActiveSheetIndex] = useState<number>(0);
+  const [selectedPieceKey, setSelectedPieceKey] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+  const pieceDragRef = useRef<PieceDragSession | null>(null);
 
   const isCuttingView = perspective === 'cutting';
   const deferredDesign = useDeferredValue(design);
@@ -222,6 +238,69 @@ export function LiveVectorPreview({
     }
   };
 
+  const handlePiecePointerDown = (
+    event: ReactPointerEvent<SVGGElement>,
+    entry: CompiledBoardResult['paths'][number]
+  ) => {
+    onSelectLine(entry.lineId);
+    if (!isCuttingView || !nestingEnabled || !onUpdateNesting || !entry.pieceKey) {
+      return;
+    }
+    setSelectedPieceKey(entry.pieceKey);
+
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const currentDelta = design.nesting?.pieceOffsets?.[entry.pieceKey] ?? { dxMm: 0, dyMm: 0 };
+    const baseLeft = entry.boundsMm.x - currentDelta.dxMm;
+    const baseTop = entry.boundsMm.y - currentDelta.dyMm;
+    const maxX = Math.max(0, boardWidthMm - entry.boundsMm.width);
+    const maxY = Math.max(0, boardHeightMm - entry.boundsMm.height);
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pieceDragRef.current = {
+      pieceKey: entry.pieceKey,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      initialDxMm: currentDelta.dxMm,
+      initialDyMm: currentDelta.dyMm,
+      minDeltaXMm: -baseLeft,
+      maxDeltaXMm: maxX - baseLeft,
+      minDeltaYMm: -baseTop,
+      maxDeltaYMm: maxY - baseTop,
+      pxPerMmX: rect.width / viewWidthMm,
+      pxPerMmY: rect.height / viewHeightMm,
+    };
+  };
+
+  const handlePiecePointerMove = (event: ReactPointerEvent<SVGGElement>) => {
+    const session = pieceDragRef.current;
+    if (!session || !onUpdateNesting) return;
+
+    const rawDx = session.initialDxMm + (event.clientX - session.startClientX) / session.pxPerMmX;
+    const rawDy = session.initialDyMm + (event.clientY - session.startClientY) / session.pxPerMmY;
+    const nextDxMm = Math.round(Math.max(session.minDeltaXMm, Math.min(session.maxDeltaXMm, rawDx)));
+    const nextDyMm = Math.round(Math.max(session.minDeltaYMm, Math.min(session.maxDeltaYMm, rawDy)));
+
+    onUpdateNesting({
+      pieceOffsets: {
+        ...(design.nesting?.pieceOffsets ?? {}),
+        [session.pieceKey]: { dxMm: nextDxMm, dyMm: nextDyMm },
+      },
+    });
+  };
+
+  const handlePiecePointerUp = (event: ReactPointerEvent<SVGGElement>) => {
+    if (pieceDragRef.current) {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      pieceDragRef.current = null;
+    }
+  };
+
   const showLightCuttingSheet = wireframeMode || isCuttingView;
   const wireframeStrokeWidth = Math.max(0.8, (viewWidthMm / 950) / zoom);
   const nestingStats = compilation.result?.nestingStats;
@@ -292,7 +371,7 @@ export function LiveVectorPreview({
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             {isCuttingView
               ? nestingEnabled
-                ? `Auto-Nesting aktif: celah pahat ${design.nesting?.partGapMm ?? 6} mm, identik 100% dengan file .svg/.tap`
+                ? `Auto-Nesting aktif (celah ${design.nesting?.partGapMm ?? 6} mm). Seret potongan di kanvas untuk menyesuaikan bentuk busa sisaan.`
                 : `Pola potong mengikuti posisi desain dengan margin ${design.originMarginMm} mm`
               : `Kanvas desain bebas (lebih luas dari busa ${design.widthCm} x ${design.heightCm} cm). Saat masuk Pola Potong otomatis disesuaikan ke ukuran busa.`}
           </p>
@@ -402,24 +481,39 @@ export function LiveVectorPreview({
                 Titik Mulai Potong (Sesuaikan Sterofoam Sisaan)
               </p>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Pilih sudut mulai &amp; geser jarak agar menghindari bagian sterofoam yang sudah terpakai.
+                Pilih sudut mulai, atur jarak geser, atau seret langsung tiap kata di kanvas untuk busa sisaan yang tidak rata.
               </p>
             </div>
-            {(startCorner !== 'bottom-left' || startOffsetXCm > 0 || startOffsetYCm > 0) && (
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateNesting({
-                    startCorner: 'bottom-left',
-                    startOffsetXCm: 0,
-                    startOffsetYCm: 0,
-                  })
-                }
-                className="btn-secondary px-2.5 py-1 text-[11px] font-semibold min-h-[34px]"
-              >
-                Reset (0, 0)
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {Object.keys(design.nesting?.pieceOffsets ?? {}).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateNesting({ pieceOffsets: undefined })}
+                  className="btn-secondary px-2.5 py-1 text-[11px] font-semibold min-h-[34px]"
+                >
+                  Reset Geseran ({Object.keys(design.nesting?.pieceOffsets ?? {}).length})
+                </button>
+              )}
+              {(startCorner !== 'bottom-left' ||
+                startOffsetXCm > 0 ||
+                startOffsetYCm > 0 ||
+                Object.keys(design.nesting?.pieceOffsets ?? {}).length > 0) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNesting({
+                      startCorner: 'bottom-left',
+                      startOffsetXCm: 0,
+                      startOffsetYCm: 0,
+                      pieceOffsets: undefined,
+                    })
+                  }
+                  className="btn-secondary px-2.5 py-1 text-[11px] font-semibold min-h-[34px]"
+                >
+                  Reset (0, 0)
+                </button>
+              )}
+            </div>
           </div>
 
           <div
@@ -807,75 +901,113 @@ export function LiveVectorPreview({
                 </text>
               )}
 
-              {design.lines.map((line) => {
-                const linePaths = activeSheetPaths.filter((p) => p.lineId === line.id);
-                if (linePaths.length === 0) return null;
-                const isSelected = line.id === selectedLineId;
-                const box = lineBoundsMap.get(line.id);
+              {!isCuttingView &&
+                design.lines.map((line) => {
+                  const linePaths = activeSheetPaths.filter((p) => p.lineId === line.id);
+                  if (linePaths.length === 0) return null;
+                  const isSelected = line.id === selectedLineId;
+                  const box = lineBoundsMap.get(line.id);
 
-                return (
-                  <g
-                    key={line.id}
-                    onPointerDown={(e) => handleLinePointerDown(e, line.id)}
-                    onPointerMove={handleLinePointerMove}
-                    onPointerUp={handleLinePointerUp}
-                    style={{
-                      cursor: isCuttingView ? 'pointer' : 'grab',
-                      touchAction: isCuttingView ? 'auto' : 'none',
-                    }}
-                  >
-                    {box && (
+                  return (
+                    <g
+                      key={line.id}
+                      onPointerDown={(e) => handleLinePointerDown(e, line.id)}
+                      onPointerMove={handleLinePointerMove}
+                      onPointerUp={handleLinePointerUp}
+                      style={{
+                        cursor: 'grab',
+                        touchAction: 'none',
+                      }}
+                    >
+                      {box && (
+                        <rect
+                          x={box.minX - 6}
+                          y={box.minY - 6}
+                          width={box.maxX - box.minX + 12}
+                          height={box.maxY - box.minY + 12}
+                          fill="transparent"
+                          stroke={
+                            isSelected
+                              ? showLightCuttingSheet
+                                ? '#047857'
+                                : '#34D399'
+                              : 'transparent'
+                          }
+                          strokeWidth={Math.max(2, viewWidthMm / 650)}
+                          strokeDasharray={`${viewWidthMm / 150} ${viewWidthMm / 200}`}
+                        />
+                      )}
+                      {linePaths.map((entry, idx) => (
+                        <path
+                          key={`${entry.lineId}-${entry.wordIndex}-${idx}`}
+                          d={entry.pathDataMm}
+                          fill={wireframeMode ? 'none' : '#F8FAFC'}
+                          stroke={
+                            wireframeMode
+                              ? '#000000'
+                              : isSelected
+                                ? '#34D399'
+                                : '#94A3B8'
+                          }
+                          strokeWidth={
+                            wireframeMode ? wireframeStrokeWidth : Math.max(1, viewWidthMm / 1100)
+                          }
+                        />
+                      ))}
+                    </g>
+                  );
+                })}
+
+              {isCuttingView &&
+                activeSheetPaths.map((entry, idx) => {
+                  const pieceKey = entry.pieceKey ?? `${entry.lineId}-w${entry.wordIndex}-${idx}`;
+                  const isPieceSelected = selectedPieceKey
+                    ? pieceKey === selectedPieceKey
+                    : entry.lineId === selectedLineId;
+                  const canDragPiece = nestingEnabled && Boolean(onUpdateNesting && entry.pieceKey);
+
+                  return (
+                    <g
+                      key={pieceKey}
+                      onPointerDown={(e) => handlePiecePointerDown(e, entry)}
+                      onPointerMove={handlePiecePointerMove}
+                      onPointerUp={handlePiecePointerUp}
+                      style={{
+                        cursor: canDragPiece ? 'grab' : 'pointer',
+                        touchAction: canDragPiece ? 'none' : 'auto',
+                      }}
+                    >
                       <rect
-                        x={box.minX - 6}
-                        y={box.minY - 6}
-                        width={box.maxX - box.minX + 12}
-                        height={box.maxY - box.minY + 12}
+                        x={entry.boundsMm.x - 4}
+                        y={entry.boundsMm.y - 4}
+                        width={entry.boundsMm.width + 8}
+                        height={entry.boundsMm.height + 8}
                         fill="transparent"
-                        stroke={
-                          isSelected
-                            ? showLightCuttingSheet
-                              ? '#047857'
-                              : '#34D399'
-                            : 'transparent'
-                        }
+                        stroke={isPieceSelected ? '#047857' : 'transparent'}
                         strokeWidth={Math.max(2, viewWidthMm / 650)}
                         strokeDasharray={`${viewWidthMm / 150} ${viewWidthMm / 200}`}
                       />
-                    )}
-                    {linePaths.map((entry, idx) => (
                       <path
-                        key={`${entry.lineId}-${entry.wordIndex}-${idx}`}
                         d={entry.pathDataMm}
                         fill={
                           wireframeMode
                             ? 'none'
-                            : isCuttingView
-                              ? isSelected
-                                ? '#D1FAE5'
-                                : '#E2E8F0'
-                              : '#F8FAFC'
+                            : isPieceSelected
+                              ? '#D1FAE5'
+                              : '#E2E8F0'
                         }
                         stroke={
                           wireframeMode
                             ? '#000000'
-                            : isCuttingView
-                              ? isSelected
-                                ? '#047857'
-                                : '#0F172A'
-                              : isSelected
-                                ? '#34D399'
-                                : '#94A3B8'
+                            : isPieceSelected
+                              ? '#047857'
+                              : '#0F172A'
                         }
-                        strokeWidth={
-                          wireframeMode || isCuttingView
-                            ? wireframeStrokeWidth
-                            : Math.max(1, viewWidthMm / 1100)
-                        }
+                        strokeWidth={wireframeStrokeWidth}
                       />
-                    ))}
-                  </g>
-                );
-              })}
+                    </g>
+                  );
+                })}
             </svg>
           </div>
         )}

@@ -42,6 +42,7 @@ const JOIN_MODE_OPTIONS: Array<{ value: JoinMode; label: string; hint: string }>
 ];
 
 const BRIDGE_POS_OPTIONS: Array<{ value: BridgeVerticalPosition; label: string }> = [
+  { value: 'auto', label: 'Terdekat' },
   { value: 'bottom', label: 'Bawah' },
   { value: 'middle', label: 'Tengah' },
   { value: 'custom', label: 'Slider %' },
@@ -635,7 +636,7 @@ export function LineControlPanel({
 
               <div className="space-y-2">
                 <span className="block text-xs font-semibold">Posisi Vertikal Bridge</span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {BRIDGE_POS_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}

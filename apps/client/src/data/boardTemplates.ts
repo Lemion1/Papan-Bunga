@@ -34,7 +34,7 @@ export function createDefaultLine(
     bridge: overrides.bridge ?? {
       thicknessMm: 4,
       lengthMm: 6,
-      positionMode: 'bottom',
+      positionMode: 'auto',
       verticalRatioPercent: 10,
       overlapMm: 1.2,
     },

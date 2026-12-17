@@ -63,7 +63,7 @@ const VALID_TEMPLATES = new Set<TemplateKey>([
 const VALID_DPI_MODES = new Set<DpiMode>(['inkscape_90', 'inkscape_96']);
 const VALID_STATUSES = new Set<JobStatus>(['ready', 'cut']);
 const VALID_JOIN_MODES = new Set(['normal', 'bridge', 'weld']);
-const VALID_BRIDGE_POS = new Set(['bottom', 'middle', 'custom']);
+const VALID_BRIDGE_POS = new Set(['auto', 'bottom', 'middle', 'custom']);
 const VALID_NESTING_CORNERS = new Set<NestingStartCorner>([
   'top-left',
   'top-right',
@@ -207,13 +207,13 @@ export class JobService {
       const joinMode = VALID_JOIN_MODES.has(rawLine.joinMode) ? rawLine.joinMode : 'normal';
       const bridgeRaw = rawLine.bridge ?? {
         thicknessMm: 4,
-        positionMode: 'bottom',
+        positionMode: 'auto',
         verticalRatioPercent: 10,
         overlapMm: 1.2,
       };
       const positionMode = VALID_BRIDGE_POS.has(bridgeRaw.positionMode)
         ? bridgeRaw.positionMode
-        : 'bottom';
+        : 'auto';
 
       return {
         id: typeof rawLine.id === 'string' && rawLine.id.trim() ? rawLine.id.trim() : `line-${index + 1}`,
@@ -263,6 +263,35 @@ export class JobService {
     const rawCorner = rawNesting?.startCorner;
     const maxOffsetXCm = Math.max(0, widthCm - 5);
     const maxOffsetYCm = Math.max(0, heightCm - 5);
+    const maxPieceDeltaXMm = widthCm * 10;
+    const maxPieceDeltaYMm = heightCm * 10;
+    let pieceOffsets: NestingConfig['pieceOffsets'];
+    if (
+      rawNesting?.pieceOffsets &&
+      typeof rawNesting.pieceOffsets === 'object' &&
+      !Array.isArray(rawNesting.pieceOffsets)
+    ) {
+      const sanitized: Record<string, { dxMm: number; dyMm: number }> = {};
+      let count = 0;
+      for (const [rawKey, rawDelta] of Object.entries(rawNesting.pieceOffsets)) {
+        if (count >= 200) break;
+        const key = rawKey.trim();
+        if (!key || key.length > 100 || !rawDelta || typeof rawDelta !== 'object') continue;
+        const dx = Number(rawDelta.dxMm);
+        const dy = Number(rawDelta.dyMm);
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+        const clampedDx = Math.max(-maxPieceDeltaXMm, Math.min(maxPieceDeltaXMm, dx));
+        const clampedDy = Math.max(-maxPieceDeltaYMm, Math.min(maxPieceDeltaYMm, dy));
+        if (Math.abs(clampedDx) > 0.01 || Math.abs(clampedDy) > 0.01) {
+          sanitized[key] = { dxMm: clampedDx, dyMm: clampedDy };
+          count++;
+        }
+      }
+      if (count > 0) {
+        pieceOffsets = sanitized;
+      }
+    }
+
     const nesting: NestingConfig = {
       enabled: rawNesting?.enabled !== undefined ? Boolean(rawNesting.enabled) : DEFAULT_NESTING_CONFIG.enabled,
       partGapMm:
@@ -289,6 +318,7 @@ export class JobService {
         rawNesting && Number.isFinite(Number(rawNesting.startOffsetYCm))
           ? Math.max(0, Math.min(maxOffsetYCm, Number(rawNesting.startOffsetYCm)))
           : DEFAULT_NESTING_CONFIG.startOffsetYCm ?? 0,
+      pieceOffsets,
     };
 
     return {

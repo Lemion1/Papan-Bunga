@@ -326,6 +326,31 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
     path: ampPath,
   });
 
+  // 'g' dan 'y': huruf kecil ber-ekor descender (-200..480) untuk uji tinggi huruf agar tidak mengecil.
+  const gLowPath = new opentype.Path();
+  addRectContour(gLowPath, 40, 80, 440, 480, true);
+  addRectContour(gLowPath, 150, 180, 330, 380, false);
+  addRectContour(gLowPath, 330, -200, 440, 160, true);
+  addRectContour(gLowPath, 80, -200, 440, -110, true);
+  const gLowGlyph = new opentype.Glyph({
+    name: 'g',
+    unicode: 'g'.charCodeAt(0),
+    advanceWidth: 500,
+    path: gLowPath,
+  });
+
+  const yLowPath = new opentype.Path();
+  addRectContour(yLowPath, 40, 80, 160, 480, true);
+  addRectContour(yLowPath, 330, -200, 450, 480, true);
+  addRectContour(yLowPath, 40, 80, 450, 180, true);
+  addRectContour(yLowPath, 80, -200, 450, -110, true);
+  const yLowGlyph = new opentype.Glyph({
+    name: 'y',
+    unicode: 'y'.charCodeAt(0),
+    advanceWidth: 500,
+    path: yLowPath,
+  });
+
   const font = new opentype.Font({
     familyName: 'StyroWorkshopTest',
     styleName: 'Regular',
@@ -352,6 +377,8 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
       eLowGlyph,
       commaGlyph,
       ampersandGlyph,
+      gLowGlyph,
+      yLowGlyph,
     ],
   });
 

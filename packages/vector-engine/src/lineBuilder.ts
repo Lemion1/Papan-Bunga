@@ -11,6 +11,7 @@ import type { HeadlessPaperScope } from './paperScope.js';
 import type { BoundingBoxMm, BridgeConfig, CompiledPathEntry, TextLineSpec } from './types.js';
 
 const IS_ALPHANUMERIC_CHAR = /[\p{L}\p{N}]/u;
+const DESCENDER_LETTERS = new Set(['g', 'j', 'p', 'q', 'y', 'J', 'Q']);
 
 interface PlacedGlyphRecord {
   char: string;
@@ -168,25 +169,48 @@ function createBridgeBetweenPair(
   const requestedThickness = Math.max(0.8, bridgeConfig.thicknessMm || 4);
   const effThickness = Math.min(requestedThickness, sharedHeight * 0.85);
   const overlapMm = Math.max(0.2, bridgeConfig.overlapMm ?? 1.0);
-  const targetRatio = resolveBridgeRatio(bridgeConfig);
 
   const yMinCenter = sharedTop + effThickness * 0.5;
   const yMaxCenter = sharedBottom - effThickness * 0.5;
   const spanY = Math.max(0, yMaxCenter - yMinCenter);
-  const preferredY = yMaxCenter - targetRatio * spanY;
-
-  // Geser ke arah batang bawah bila posisi pilihan jatuh di celah kosong (mis. titik huruf i/j).
-  const candidateShifts = [0, 0.12, -0.12, 0.25, 0.4, 0.55, 0.7, -0.25];
-  let chosenY = preferredY;
+  let chosenY = yMaxCenter - 0.08 * spanY;
   let chosenHits: ScanBandHits | null = null;
 
-  for (const shift of candidateShifts) {
-    const candidateY = clamp(preferredY + shift * spanY, yMinCenter, yMaxCenter);
-    const hits = measureBandIntersections(scope, leftLocal, rightLocal, candidateY, effThickness);
-    if (hits) {
-      chosenY = candidateY;
-      chosenHits = hits;
-      break;
+  if (bridgeConfig.positionMode === 'auto') {
+    const scanSteps = 16;
+    let bestGapMm = Infinity;
+    for (let step = 0; step <= scanSteps; step++) {
+      const candidateY = yMinCenter + (step / scanSteps) * spanY;
+      const hits = measureBandIntersections(scope, leftLocal, rightLocal, candidateY, effThickness);
+      if (!hits) continue;
+      const gapMm = Math.max(0, hits.maxLeftHitOnRight - hits.minRightHitOnLeft);
+      if (
+        !chosenHits ||
+        gapMm < bestGapMm - 0.5 ||
+        (Math.abs(gapMm - bestGapMm) <= 0.5 && candidateY > chosenY)
+      ) {
+        bestGapMm = gapMm;
+        chosenY = candidateY;
+        chosenHits = hits;
+      }
+    }
+  }
+
+  if (!chosenHits) {
+    const fallbackRatio = bridgeConfig.positionMode === 'auto' ? 0.08 : resolveBridgeRatio(bridgeConfig);
+    const preferredY = yMaxCenter - fallbackRatio * spanY;
+    // Geser ke arah batang bawah bila posisi pilihan jatuh di celah kosong (mis. titik huruf i/j).
+    const candidateShifts = [0, 0.12, -0.12, 0.25, 0.4, 0.55, 0.7, -0.25];
+    chosenY = preferredY;
+
+    for (const shift of candidateShifts) {
+      const candidateY = clamp(preferredY + shift * spanY, yMinCenter, yMaxCenter);
+      const hits = measureBandIntersections(scope, leftLocal, rightLocal, candidateY, effThickness);
+      if (hits) {
+        chosenY = candidateY;
+        chosenHits = hits;
+        break;
+      }
     }
   }
 
@@ -364,8 +388,11 @@ export function buildTextLineItems(
     if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
     if (IS_ALPHANUMERIC_CHAR.test(rec.char)) {
       metricGlyphs.push(rec);
+      const effectiveBottom = DESCENDER_LETTERS.has(rec.char)
+        ? Math.min(0, rec.item.bounds.bottom)
+        : rec.item.bounds.bottom;
       if (rec.item.bounds.top < metricMinTop) metricMinTop = rec.item.bounds.top;
-      if (rec.item.bounds.bottom > metricMaxBottom) metricMaxBottom = rec.item.bounds.bottom;
+      if (effectiveBottom > metricMaxBottom) metricMaxBottom = effectiveBottom;
     } else {
       symbolAdvanceTotalMm += rec.advanceStepMm;
     }
@@ -655,10 +682,12 @@ export function serializeLineEntry(
   wordIndex: number,
   item: paper.PathItem,
   rotated90 = false,
-  sheetIndex = 0
+  sheetIndex = 0,
+  pieceKey?: string
 ): CompiledPathEntry {
   const { outerContours, innerHoles } = countContoursAndHoles(item);
   return {
+    pieceKey,
     lineId,
     wordIndex,
     sheetIndex,
