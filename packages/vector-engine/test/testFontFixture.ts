@@ -297,6 +297,23 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
     path: eLowPath,
   });
 
+  // ',': tanda baca koma yang menggantung di bawah baseline (descender -180..140).
+  const commaPath = new opentype.Path();
+  commaPath.moveTo(60, 140);
+  commaPath.lineTo(180, 140);
+  commaPath.lineTo(180, 0);
+  commaPath.lineTo(90, -180);
+  commaPath.lineTo(30, -180);
+  commaPath.lineTo(80, 0);
+  commaPath.lineTo(60, 0);
+  commaPath.close();
+  const commaGlyph = new opentype.Glyph({
+    name: 'comma',
+    unicode: ','.charCodeAt(0),
+    advanceWidth: 240,
+    path: commaPath,
+  });
+
   const font = new opentype.Font({
     familyName: 'StyroWorkshopTest',
     styleName: 'Regular',
@@ -321,6 +338,7 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
       iGlyph,
       aLowGlyph,
       eLowGlyph,
+      commaGlyph,
     ],
   });
 

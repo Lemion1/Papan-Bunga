@@ -10,7 +10,10 @@ import { offsetPathItemOutward } from './pathOffset.js';
 import type { HeadlessPaperScope } from './paperScope.js';
 import type { BoundingBoxMm, BridgeConfig, CompiledPathEntry, TextLineSpec } from './types.js';
 
+const HEIGHT_IGNORED_PUNCTUATION = new Set([',', ';']);
+
 interface PlacedGlyphRecord {
+  char: string;
   item: paper.PathItem;
   wordIndex: number;
   centerX: number;
@@ -315,6 +318,7 @@ export function buildTextLineItems(
       glyphItem.translate(new scope.Point(cursorX, 0));
       const centerX = glyphItem.bounds.center.x;
       placedGlyphs.push({
+        char: ch,
         item: glyphItem,
         wordIndex,
         centerX,
@@ -345,12 +349,20 @@ export function buildTextLineItems(
   let maxRight = -Infinity;
   let minTop = Infinity;
   let maxBottom = -Infinity;
+  let metricMinTop = Infinity;
+  let metricMaxBottom = -Infinity;
   for (const rec of placedGlyphs) {
     if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
     if (rec.item.bounds.right > maxRight) maxRight = rec.item.bounds.right;
     if (rec.item.bounds.top < minTop) minTop = rec.item.bounds.top;
     if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
+    if (!HEIGHT_IGNORED_PUNCTUATION.has(rec.char)) {
+      if (rec.item.bounds.top < metricMinTop) metricMinTop = rec.item.bounds.top;
+      if (rec.item.bounds.bottom > metricMaxBottom) metricMaxBottom = rec.item.bounds.bottom;
+    }
   }
+  const hasMetricGlyphs = Number.isFinite(metricMinTop) && Number.isFinite(metricMaxBottom);
+  const metricRawH = hasMetricGlyphs ? Math.max(0.1, metricMaxBottom - metricMinTop) : null;
 
   const targetWidthMm =
     typeof lineSpec.targetWidthCm === 'number' &&
@@ -369,8 +381,7 @@ export function buildTextLineItems(
       : null;
 
   if (customBridgeLengthMm !== null) {
-    const rawH = Math.max(0.1, maxBottom - minTop);
-    const scaleY = targetWidthMm !== null ? targetHeightMm / rawH : 1;
+    const scaleY = targetWidthMm !== null && metricRawH !== null ? targetHeightMm / metricRawH : 1;
 
     const totalGapCount = Math.max(0, placedGlyphs.length - 1);
     let sumGlyphWidths = 0;
@@ -421,9 +432,8 @@ export function buildTextLineItems(
   } else if (targetWidthMm !== null && lineSpec.joinMode !== 'weld') {
     // Untuk mode Normal & Bridge otomatis, skalakan glyph sebelum bridge agar tebal bridge tetap presisi (mis. 4 mm).
     const rawW = Math.max(0.1, maxRight - minLeft);
-    const rawH = Math.max(0.1, maxBottom - minTop);
     const scaleX = targetWidthMm / rawW;
-    const scaleY = targetHeightMm / rawH;
+    const scaleY = metricRawH !== null ? targetHeightMm / metricRawH : 1;
     const originScale = new scope.Point(minLeft, 0);
 
     minLeft = Infinity;
@@ -555,9 +565,9 @@ export function buildTextLineItems(
   // Pada mode Weld Script, penskalaan targetWidthCm diterapkan sesudah Boolean Union agar sambungan ekor huruf tidak terputus.
   if (targetWidthMm !== null && lineSpec.joinMode === 'weld' && combinedBounds) {
     const rawW = Math.max(0.1, combinedBounds.width);
-    const rawH = Math.max(0.1, combinedBounds.height);
+    const weldRefH = metricRawH ?? Math.max(0.1, combinedBounds.height);
     const scaleX = targetWidthMm / rawW;
-    const scaleY = Math.abs(clampedArcDeg) < 0.05 ? targetHeightMm / rawH : scaleX;
+    const scaleY = Math.abs(clampedArcDeg) < 0.05 ? targetHeightMm / weldRefH : scaleX;
     const pivot = combinedBounds.topLeft;
 
     combinedBounds = null;

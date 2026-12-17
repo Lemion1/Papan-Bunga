@@ -907,4 +907,70 @@ describe('@styro/vector-engine core rules', () => {
     const interWordGapMm = word2!.boundsMm.x - (word1!.boundsMm.x + word1!.boundsMm.width);
     expect(interWordGapMm).toBeCloseTo(6, 0.5);
   });
+
+  it('tidak menghitung ekor koma (,) sebagai tinggi huruf sehingga tinggi huruf tetap akurat', () => {
+    const sharedBridge = {
+      thicknessMm: 4,
+      lengthMm: 6,
+      positionMode: 'bottom' as const,
+      verticalRatioPercent: 10,
+      overlapMm: 1.2,
+    };
+
+    const withoutComma = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'nc-1',
+          text: 'AB OB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          targetWidthCm: 80,
+          bridge: sharedBridge,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    const withComma = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'wc-1',
+          text: 'AB, OB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          targetWidthCm: 80,
+          bridge: sharedBridge,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+
+    expect(withoutComma.paths).toHaveLength(2);
+    expect(withComma.paths).toHaveLength(2);
+
+    // Tinggi kata kedua ("OB") harus tetap tepat 100 mm dan identik dengan versi tanpa koma.
+    const obWithoutComma = withoutComma.paths[1]!.boundsMm.height;
+    const obWithComma = withComma.paths[1]!.boundsMm.height;
+    expect(obWithoutComma).toBeCloseTo(100, 0);
+    expect(obWithComma).toBeCloseTo(obWithoutComma, 0);
+
+    // Cek juga mode Normal ("H," dengan targetWidthCm): huruf H tetap tepat 100 mm.
+    const normalWithComma = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'norm-comma',
+          text: 'H,',
+          joinMode: 'normal',
+          letterHeightCm: 10,
+          targetWidthCm: 40,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+    expect(normalWithComma.paths).toHaveLength(2);
+    expect(normalWithComma.paths[0]!.boundsMm.height).toBeCloseTo(100, 0);
+  });
 });
