@@ -42,7 +42,7 @@ const JOIN_MODE_OPTIONS: Array<{ value: JoinMode; label: string; hint: string }>
 ];
 
 const BRIDGE_POS_OPTIONS: Array<{ value: BridgeVerticalPosition; label: string }> = [
-  { value: 'auto', label: 'Terdekat' },
+  { value: 'auto', label: 'Terdekat & Rata' },
   { value: 'bottom', label: 'Bawah' },
   { value: 'middle', label: 'Tengah' },
   { value: 'custom', label: 'Slider %' },

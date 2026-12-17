@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.4.0",
-  "versionCode": 25,
-  "releaseNotes": "Auto-Bridge mengambil posisi celah terdekat secara default, tinggi huruf tidak mengecil karena huruf berekor bawah (g, y, p, q, j), dan tiap potongan bisa digeser langsung di Pola Potong untuk busa sisaan.",
+  "version": "1.4.1",
+  "versionCode": 26,
+  "releaseNotes": "Auto-Bridge kini memprioritaskan jarak terdekat lalu menyejajarkan tinggi semua sambungan dalam satu kata serta menjauhi tepi bawah.",
   "private": true,
   "type": "module",
   "scripts": {

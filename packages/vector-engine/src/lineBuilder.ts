@@ -141,12 +141,37 @@ function measureBandIntersections(
   };
 }
 
-function createBridgeBetweenPair(
+interface BridgeSampleCandidate {
+  candidateY: number;
+  ratioFromBottom: number;
+  gapMm: number;
+  hits: ScanBandHits;
+}
+
+interface PairBridgeAnalysis {
+  leftLocal: paper.PathItem;
+  rightLocal: paper.PathItem;
+  pivot: paper.Point;
+  midAngleDeg: number;
+  effThickness: number;
+  overlapMm: number;
+  sharedTop: number;
+  sharedBottom: number;
+  sharedHeight: number;
+  yMinCenter: number;
+  yMaxCenter: number;
+  spanY: number;
+  nearOptimalSamples: BridgeSampleCandidate[];
+  fallbackY: number;
+  fallbackHits: ScanBandHits | null;
+}
+
+function analyzePairBridgeCandidates(
   scope: HeadlessPaperScope,
   leftRecord: PlacedGlyphRecord,
   rightRecord: PlacedGlyphRecord,
   bridgeConfig: BridgeConfig
-): paper.PathItem | null {
+): PairBridgeAnalysis | null {
   const pivot = leftRecord.arcAnchor.add(rightRecord.arcAnchor).multiply(0.5);
   const midAngleDeg = (leftRecord.tangentAngleDeg + rightRecord.tangentAngleDeg) * 0.5;
 
@@ -173,53 +198,171 @@ function createBridgeBetweenPair(
   const yMinCenter = sharedTop + effThickness * 0.5;
   const yMaxCenter = sharedBottom - effThickness * 0.5;
   const spanY = Math.max(0, yMaxCenter - yMinCenter);
-  let chosenY = yMaxCenter - 0.08 * spanY;
-  let chosenHits: ScanBandHits | null = null;
 
-  if (bridgeConfig.positionMode === 'auto') {
-    const scanSteps = 16;
-    let bestGapMm = Infinity;
-    for (let step = 0; step <= scanSteps; step++) {
-      const candidateY = yMinCenter + (step / scanSteps) * spanY;
+  const scanRange = (lowY: number, highY: number, steps: number): BridgeSampleCandidate[] => {
+    const out: BridgeSampleCandidate[] = [];
+    const rangeSpan = Math.max(0, highY - lowY);
+    const totalSteps = rangeSpan < 0.2 ? 0 : steps;
+    for (let step = 0; step <= totalSteps; step++) {
+      const candidateY = totalSteps === 0 ? (lowY + highY) * 0.5 : lowY + (step / totalSteps) * rangeSpan;
       const hits = measureBandIntersections(scope, leftLocal, rightLocal, candidateY, effThickness);
       if (!hits) continue;
-      const gapMm = Math.max(0, hits.maxLeftHitOnRight - hits.minRightHitOnLeft);
-      if (
-        !chosenHits ||
-        gapMm < bestGapMm - 0.5 ||
-        (Math.abs(gapMm - bestGapMm) <= 0.5 && candidateY > chosenY)
-      ) {
-        bestGapMm = gapMm;
-        chosenY = candidateY;
-        chosenHits = hits;
-      }
+      out.push({
+        candidateY,
+        ratioFromBottom: clamp((sharedBottom - candidateY) / Math.max(0.1, sharedHeight), 0, 1),
+        gapMm: Math.max(0, hits.maxLeftHitOnRight - hits.minRightHitOnLeft),
+        hits,
+      });
+    }
+    return out;
+  };
+
+  let nearOptimalSamples: BridgeSampleCandidate[] = [];
+  let fallbackY = yMaxCenter - 0.25 * spanY;
+  let fallbackHits: ScanBandHits | null = null;
+
+  if (bridgeConfig.positionMode === 'auto') {
+    // Sisakan jarak aman dari tepi bawah mutlak agar bridge tidak menempel mentok di dasar huruf.
+    const bottomClearanceMm = Math.min(Math.max(effThickness * 1.2, sharedHeight * 0.16), sharedHeight * 0.35);
+    const topClearanceMm = Math.min(sharedHeight * 0.08, effThickness * 1.0);
+    const safeYMinCenter = Math.min(yMaxCenter, sharedTop + topClearanceMm + effThickness * 0.5);
+    const safeYMaxCenter = Math.max(safeYMinCenter, sharedBottom - bottomClearanceMm - effThickness * 0.5);
+
+    let samples = scanRange(safeYMinCenter, safeYMaxCenter, 20);
+    if (samples.length === 0) {
+      samples = scanRange(yMinCenter, yMaxCenter, 20);
+    }
+
+    if (samples.length > 0) {
+      const minGapMm = Math.min(...samples.map((s) => s.gapMm));
+      nearOptimalSamples = samples.filter((s) => s.gapMm <= minGapMm + 1.0);
     }
   }
 
-  if (!chosenHits) {
-    const fallbackRatio = bridgeConfig.positionMode === 'auto' ? 0.08 : resolveBridgeRatio(bridgeConfig);
+  if (nearOptimalSamples.length === 0) {
+    const fallbackRatio = bridgeConfig.positionMode === 'auto' ? 0.25 : resolveBridgeRatio(bridgeConfig);
     const preferredY = yMaxCenter - fallbackRatio * spanY;
-    // Geser ke arah batang bawah bila posisi pilihan jatuh di celah kosong (mis. titik huruf i/j).
-    const candidateShifts = [0, 0.12, -0.12, 0.25, 0.4, 0.55, 0.7, -0.25];
-    chosenY = preferredY;
+    const candidateShifts =
+      bridgeConfig.positionMode === 'auto'
+        ? [0, -0.15, 0.15, -0.3, 0.3, -0.45]
+        : [0, 0.12, -0.12, 0.25, 0.4, 0.55, 0.7, -0.25];
+    fallbackY = clamp(preferredY, yMinCenter, yMaxCenter);
 
     for (const shift of candidateShifts) {
       const candidateY = clamp(preferredY + shift * spanY, yMinCenter, yMaxCenter);
       const hits = measureBandIntersections(scope, leftLocal, rightLocal, candidateY, effThickness);
       if (hits) {
-        chosenY = candidateY;
-        chosenHits = hits;
+        fallbackY = candidateY;
+        fallbackHits = hits;
         break;
       }
     }
   }
 
+  return {
+    leftLocal,
+    rightLocal,
+    pivot,
+    midAngleDeg,
+    effThickness,
+    overlapMm,
+    sharedTop,
+    sharedBottom,
+    sharedHeight,
+    yMinCenter,
+    yMaxCenter,
+    spanY,
+    nearOptimalSamples,
+    fallbackY,
+    fallbackHits,
+  };
+}
+
+function chooseWordLevelBridgeRatio(analyses: Array<PairBridgeAnalysis | null>): number {
+  const validGroups = analyses.filter(
+    (a): a is PairBridgeAnalysis => Boolean(a && a.nearOptimalSamples.length > 0)
+  );
+  if (validGroups.length === 0) {
+    return 0.38;
+  }
+
+  const candidateRatios: number[] = [];
+  for (let pct = 20; pct <= 85; pct += 5) {
+    candidateRatios.push(pct / 100);
+  }
+  for (const group of validGroups) {
+    for (const sample of group.nearOptimalSamples) {
+      candidateRatios.push(sample.ratioFromBottom);
+    }
+  }
+
+  let bestRatio = 0.38;
+  let bestScore = Infinity;
+
+  for (const r of candidateRatios) {
+    let deviationSum = 0;
+    for (const group of validGroups) {
+      let minDist = Infinity;
+      for (const sample of group.nearOptimalSamples) {
+        const d = Math.abs(sample.ratioFromBottom - r);
+        if (d < minDist) {
+          minDist = d;
+        }
+      }
+      deviationSum += minDist;
+    }
+
+    // Prioritas 1: tetap di celah terdekat (nearOptimalSamples),
+    // Prioritas 2: samakan ketinggian antar pasangan,
+    // Tie-breaker: sedikit di bawah tengah (0.38) agar rapi & jauh dari bawah mentok.
+    const score = deviationSum + 0.12 * Math.abs(r - 0.38);
+    if (score < bestScore) {
+      bestScore = score;
+      bestRatio = r;
+    }
+  }
+
+  return bestRatio;
+}
+
+function buildBridgeRectFromAnalysis(
+  scope: HeadlessPaperScope,
+  analysis: PairBridgeAnalysis,
+  bridgeConfig: BridgeConfig,
+  targetWordRatio?: number
+): paper.PathItem | null {
+  let chosenY = analysis.fallbackY;
+  let chosenHits = analysis.fallbackHits;
+
+  if (bridgeConfig.positionMode === 'auto' && analysis.nearOptimalSamples.length > 0) {
+    const goalRatio = targetWordRatio ?? 0.38;
+    let bestSample = analysis.nearOptimalSamples[0]!;
+    let bestDist = Math.abs(bestSample.ratioFromBottom - goalRatio);
+
+    for (let i = 1; i < analysis.nearOptimalSamples.length; i++) {
+      const cand = analysis.nearOptimalSamples[i]!;
+      const dist = Math.abs(cand.ratioFromBottom - goalRatio);
+      if (
+        dist < bestDist - 0.015 ||
+        (Math.abs(dist - bestDist) <= 0.015 &&
+          (cand.gapMm < bestSample.gapMm - 0.2 ||
+            (Math.abs(cand.gapMm - bestSample.gapMm) <= 0.2 && cand.candidateY < bestSample.candidateY)))
+      ) {
+        bestSample = cand;
+        bestDist = dist;
+      }
+    }
+
+    chosenY = bestSample.candidateY;
+    chosenHits = bestSample.hits;
+  }
+
   const rawStartX = chosenHits
-    ? chosenHits.minRightHitOnLeft - overlapMm
-    : leftLocal.bounds.right - overlapMm;
+    ? chosenHits.minRightHitOnLeft - analysis.overlapMm
+    : analysis.leftLocal.bounds.right - analysis.overlapMm;
   const rawEndX = chosenHits
-    ? chosenHits.maxLeftHitOnRight + overlapMm
-    : rightLocal.bounds.left + overlapMm;
+    ? chosenHits.maxLeftHitOnRight + analysis.overlapMm
+    : analysis.rightLocal.bounds.left + analysis.overlapMm;
 
   let desiredStartX = rawStartX;
   let desiredEndX = rawEndX;
@@ -230,27 +373,27 @@ function createBridgeBetweenPair(
 
   if (requestedLen > 0) {
     const currentSpan = rawEndX - rawStartX;
-    const targetSpan = Math.max(currentSpan, requestedLen + overlapMm * 2);
+    const targetSpan = Math.max(currentSpan, requestedLen + analysis.overlapMm * 2);
     const midX = (rawStartX + rawEndX) * 0.5;
     desiredStartX = midX - targetSpan * 0.5;
     desiredEndX = midX + targetSpan * 0.5;
   }
 
-  const xStart = Math.max(leftLocal.bounds.left + 0.15, desiredStartX);
-  const xEnd = Math.min(rightLocal.bounds.right - 0.15, desiredEndX);
+  const xStart = Math.max(analysis.leftLocal.bounds.left + 0.15, desiredStartX);
+  const xEnd = Math.min(analysis.rightLocal.bounds.right - 0.15, desiredEndX);
 
   if (xEnd - xStart <= 0.1) {
     return null;
   }
 
   const bridgeRect = new scope.Path.Rectangle({
-    from: [xStart, chosenY - effThickness * 0.5],
-    to: [xEnd, chosenY + effThickness * 0.5],
+    from: [xStart, chosenY - analysis.effThickness * 0.5],
+    to: [xEnd, chosenY + analysis.effThickness * 0.5],
     insert: false,
   });
 
-  if (Math.abs(midAngleDeg) > 1e-4) {
-    bridgeRect.rotate(midAngleDeg, pivot);
+  if (Math.abs(analysis.midAngleDeg) > 1e-4) {
+    bridgeRect.rotate(analysis.midAngleDeg, analysis.pivot);
   }
 
   return bridgeRect;
@@ -605,16 +748,30 @@ export function buildTextLineItems(
       continue;
     }
 
-    // Mode 'bridge' (Auto-Bridge A-k-u): buat balok penghubung per pasangan huruf bersebelahan dalam satu kata, lalu Boolean Union berimbang.
+    // Mode 'bridge' (Auto-Bridge A-k-u): analisis semua pasangan huruf dalam kata dulu,
+    // lalu pilih satu tinggi sejajar (jika mode 'auto') yang tetap terdekat & tidak di bawah mentok.
+    const analyses: Array<PairBridgeAnalysis | null> = [];
+    for (let i = 0; i < wordGlyphs.length - 1; i++) {
+      analyses.push(
+        analyzePairBridgeCandidates(scope, wordGlyphs[i]!, wordGlyphs[i + 1]!, lineSpec.bridge)
+      );
+    }
+
+    const wordTargetRatio =
+      lineSpec.bridge.positionMode === 'auto'
+        ? chooseWordLevelBridgeRatio(analyses)
+        : undefined;
+
     const wordParts: paper.PathItem[] = [wordGlyphs[0]!.item];
     for (let i = 0; i < wordGlyphs.length - 1; i++) {
-      const leftRec = wordGlyphs[i]!;
-      const rightRec = wordGlyphs[i + 1]!;
-      const bridgeRect = createBridgeBetweenPair(scope, leftRec, rightRec, lineSpec.bridge);
+      const analysis = analyses[i];
+      const bridgeRect = analysis
+        ? buildBridgeRectFromAnalysis(scope, analysis, lineSpec.bridge, wordTargetRatio)
+        : null;
       if (bridgeRect) {
         wordParts.push(bridgeRect);
       }
-      wordParts.push(rightRec.item);
+      wordParts.push(wordGlyphs[i + 1]!.item);
     }
     const bridgedWord = uniteItemsBalanced(wordParts);
     finalEntries.push({

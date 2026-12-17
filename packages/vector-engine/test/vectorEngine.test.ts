@@ -1159,4 +1159,113 @@ describe('@styro/vector-engine core rules', () => {
     const tap = exportBoardToGCode(shiftedBoard, registry);
     expect(tap).toContain('G21');
   });
+
+  it('mode auto bridge selalu menghindari bagian bawah mentok serta menyamakan tinggi bridge dalam satu kata', () => {
+    const scope = createHeadlessPaperScope();
+    try {
+      const hhBoard = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'auto-hh',
+            text: 'HH',
+            joinMode: 'bridge',
+            letterHeightCm: 10,
+            letterSpacingMm: 8,
+            bridge: {
+              thicknessMm: 4,
+              positionMode: 'auto',
+              verticalRatioPercent: 10,
+              overlapMm: 1.2,
+            },
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(hhBoard.paths).toHaveLength(1);
+      const hhBounds = hhBoard.paths[0]!.boundsMm;
+      const hhItem = new scope.CompoundPath(hhBoard.paths[0]!.pathDataMm);
+      const hhGapX = hhBounds.x + hhBounds.width * 0.5;
+      const hhRay = new scope.Path.Line({
+        from: [hhGapX, hhBounds.y - 5],
+        to: [hhGapX, hhBounds.y + hhBounds.height + 5],
+        insert: false,
+      });
+      const hhHits = hhItem.getIntersections(hhRay);
+      expect(hhHits.length).toBeGreaterThanOrEqual(2);
+      const bridgeBottomY = Math.max(...hhHits.map((h) => h.point.y));
+      const clearanceFromBottomMm = hhBounds.y + hhBounds.height - bridgeBottomY;
+      // Tidak boleh di bagian bawah mentok (harus minimal 12 mm di atas tepi dasar huruf).
+      expect(clearanceFromBottomMm).toBeGreaterThanOrEqual(12);
+
+      // Uji kata "HUT": celah terdekat U-T ada di palang atas T,
+      // maka bridge H-U dan U-T harus sejajar sama rata di ketinggian atas tersebut.
+      const normalHut = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'norm-hut',
+            text: 'HUT',
+            joinMode: 'normal',
+            letterHeightCm: 10,
+            letterSpacingMm: 6,
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(normalHut.paths).toHaveLength(3);
+      const hBox = normalHut.paths[0]!.boundsMm;
+      const uBox = normalHut.paths[1]!.boundsMm;
+      const tBox = normalHut.paths[2]!.boundsMm;
+      const gap1MidX = (hBox.x + hBox.width + uBox.x) * 0.5;
+      const gap2MidX = (uBox.x + uBox.width + tBox.x) * 0.5;
+
+      const bridgedHut = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'auto-hut',
+            text: 'HUT',
+            joinMode: 'bridge',
+            letterHeightCm: 10,
+            letterSpacingMm: 6,
+            bridge: {
+              thicknessMm: 4,
+              positionMode: 'auto',
+              verticalRatioPercent: 10,
+              overlapMm: 1.2,
+            },
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(bridgedHut.paths).toHaveLength(1);
+      expect(bridgedHut.paths[0]!.outerContours).toBe(1);
+      const hutItem = new scope.CompoundPath(bridgedHut.paths[0]!.pathDataMm);
+      const hutBounds = bridgedHut.paths[0]!.boundsMm;
+
+      const ray1 = new scope.Path.Line({
+        from: [gap1MidX, hutBounds.y - 5],
+        to: [gap1MidX, hutBounds.y + hutBounds.height + 5],
+        insert: false,
+      });
+      const ray2 = new scope.Path.Line({
+        from: [gap2MidX, hutBounds.y - 5],
+        to: [gap2MidX, hutBounds.y + hutBounds.height + 5],
+        insert: false,
+      });
+      const hits1 = hutItem.getIntersections(ray1);
+      const hits2 = hutItem.getIntersections(ray2);
+      expect(hits1.length).toBeGreaterThanOrEqual(2);
+      expect(hits2.length).toBeGreaterThanOrEqual(2);
+
+      const yCenter1 = (hits1[0]!.point.y + hits1[hits1.length - 1]!.point.y) * 0.5;
+      const yCenter2 = (hits2[0]!.point.y + hits2[hits2.length - 1]!.point.y) * 0.5;
+      // Kedua bridge wajib sama rata (selisih vertikal <= 3 mm) dan berada di area palang atas T.
+      expect(Math.abs(yCenter1 - yCenter2)).toBeLessThanOrEqual(3);
+      expect(yCenter1).toBeLessThan(hutBounds.y + 30);
+    } finally {
+      scope.project.clear();
+    }
+  });
 });
