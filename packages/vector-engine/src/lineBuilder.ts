@@ -10,12 +10,13 @@ import { offsetPathItemOutward } from './pathOffset.js';
 import type { HeadlessPaperScope } from './paperScope.js';
 import type { BoundingBoxMm, BridgeConfig, CompiledPathEntry, TextLineSpec } from './types.js';
 
-const HEIGHT_IGNORED_PUNCTUATION = new Set([',', ';']);
+const IS_ALPHANUMERIC_CHAR = /[\p{L}\p{N}]/u;
 
 interface PlacedGlyphRecord {
   char: string;
   item: paper.PathItem;
   wordIndex: number;
+  advanceStepMm: number;
   centerX: number;
   arcAnchor: paper.Point;
   tangentAngleDeg: number;
@@ -314,20 +315,6 @@ export function buildTextLineItems(
     const glyphItem = getNormalizedGlyphItem(scope, registry, loadedFont, glyph, fontSizeMm);
     const rawAdvanceMm = (glyph.advanceWidth || loadedFont.unitsPerEm * 0.5) * unitScale;
 
-    if (glyphItem && glyphItem.bounds.width > 0 && glyphItem.bounds.height > 0) {
-      glyphItem.translate(new scope.Point(cursorX, 0));
-      const centerX = glyphItem.bounds.center.x;
-      placedGlyphs.push({
-        char: ch,
-        item: glyphItem,
-        wordIndex,
-        centerX,
-        arcAnchor: new scope.Point(centerX, 0),
-        tangentAngleDeg: 0,
-      });
-      hasGlyphInCurrentWord = true;
-    }
-
     const effectiveBridgeGapMm =
       lineSpec.joinMode === 'bridge' &&
       typeof lineSpec.bridge.lengthMm === 'number' &&
@@ -337,6 +324,22 @@ export function buildTextLineItems(
         : lineSpec.letterSpacingMm;
 
     const stepMm = Math.max(rawAdvanceMm * 0.12, rawAdvanceMm + effectiveBridgeGapMm);
+
+    if (glyphItem && glyphItem.bounds.width > 0 && glyphItem.bounds.height > 0) {
+      glyphItem.translate(new scope.Point(cursorX, 0));
+      const centerX = glyphItem.bounds.center.x;
+      placedGlyphs.push({
+        char: ch,
+        item: glyphItem,
+        wordIndex,
+        advanceStepMm: stepMm,
+        centerX,
+        arcAnchor: new scope.Point(centerX, 0),
+        tangentAngleDeg: 0,
+      });
+      hasGlyphInCurrentWord = true;
+    }
+
     cursorX += stepMm;
     prevGlyph = glyph;
   }
@@ -351,17 +354,24 @@ export function buildTextLineItems(
   let maxBottom = -Infinity;
   let metricMinTop = Infinity;
   let metricMaxBottom = -Infinity;
+  const metricGlyphs: PlacedGlyphRecord[] = [];
+  let symbolAdvanceTotalMm = 0;
+
   for (const rec of placedGlyphs) {
     if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
     if (rec.item.bounds.right > maxRight) maxRight = rec.item.bounds.right;
     if (rec.item.bounds.top < minTop) minTop = rec.item.bounds.top;
     if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
-    if (!HEIGHT_IGNORED_PUNCTUATION.has(rec.char)) {
+    if (IS_ALPHANUMERIC_CHAR.test(rec.char)) {
+      metricGlyphs.push(rec);
       if (rec.item.bounds.top < metricMinTop) metricMinTop = rec.item.bounds.top;
       if (rec.item.bounds.bottom > metricMaxBottom) metricMaxBottom = rec.item.bounds.bottom;
+    } else {
+      symbolAdvanceTotalMm += rec.advanceStepMm;
     }
   }
-  const hasMetricGlyphs = Number.isFinite(metricMinTop) && Number.isFinite(metricMaxBottom);
+  const hasMetricGlyphs =
+    metricGlyphs.length > 0 && Number.isFinite(metricMinTop) && Number.isFinite(metricMaxBottom);
   const metricRawH = hasMetricGlyphs ? Math.max(0.1, metricMaxBottom - metricMinTop) : null;
 
   const targetWidthMm =
@@ -383,10 +393,11 @@ export function buildTextLineItems(
   if (customBridgeLengthMm !== null) {
     const scaleY = targetWidthMm !== null && metricRawH !== null ? targetHeightMm / metricRawH : 1;
 
-    const totalGapCount = Math.max(0, placedGlyphs.length - 1);
-    let sumGlyphWidths = 0;
-    for (const rec of placedGlyphs) {
-      sumGlyphWidths += rec.item.bounds.width;
+    const widthRefGlyphs = hasMetricGlyphs ? metricGlyphs : placedGlyphs;
+    const refGapCount = Math.max(0, widthRefGlyphs.length - 1);
+    let sumRefWidths = 0;
+    for (const rec of widthRefGlyphs) {
+      sumRefWidths += rec.item.bounds.width;
     }
 
     let effectiveGapMm = customBridgeLengthMm;
@@ -394,12 +405,12 @@ export function buildTextLineItems(
 
     if (targetWidthMm !== null) {
       const maxBridgeBudget = targetWidthMm * 0.8;
-      const requestedGapTotal = totalGapCount * effectiveGapMm;
-      if (totalGapCount > 0 && requestedGapTotal > maxBridgeBudget) {
-        effectiveGapMm = maxBridgeBudget / totalGapCount;
+      const requestedGapTotal = refGapCount * effectiveGapMm;
+      if (refGapCount > 0 && requestedGapTotal > maxBridgeBudget) {
+        effectiveGapMm = maxBridgeBudget / refGapCount;
       }
-      const remainingForLetters = targetWidthMm - totalGapCount * effectiveGapMm;
-      letterScaleX = remainingForLetters / Math.max(0.1, sumGlyphWidths);
+      const remainingForLetters = targetWidthMm - refGapCount * effectiveGapMm;
+      letterScaleX = remainingForLetters / Math.max(0.1, sumRefWidths);
     }
 
     let xCursor = 0;
@@ -410,8 +421,10 @@ export function buildTextLineItems(
 
     for (let i = 0; i < placedGlyphs.length; i++) {
       const rec = placedGlyphs[i]!;
-      if (letterScaleX !== 1 || scaleY !== 1) {
-        rec.item.scale(letterScaleX, scaleY, new scope.Point(rec.item.bounds.left, 0));
+      const isAlnum = IS_ALPHANUMERIC_CHAR.test(rec.char);
+      const itemScaleX = hasMetricGlyphs && !isAlnum ? scaleY : letterScaleX;
+      if (itemScaleX !== 1 || scaleY !== 1) {
+        rec.item.scale(itemScaleX, scaleY, new scope.Point(rec.item.bounds.left, 0));
       }
 
       if (i > 0) {
@@ -430,19 +443,46 @@ export function buildTextLineItems(
       if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
     }
   } else if (targetWidthMm !== null && lineSpec.joinMode !== 'weld') {
-    // Untuk mode Normal & Bridge otomatis, skalakan glyph sebelum bridge agar tebal bridge tetap presisi (mis. 4 mm).
-    const rawW = Math.max(0.1, maxRight - minLeft);
-    const scaleX = targetWidthMm / rawW;
-    const scaleY = metricRawH !== null ? targetHeightMm / metricRawH : 1;
-    const originScale = new scope.Point(minLeft, 0);
+    // Untuk mode Normal & Bridge otomatis, skalakan glyph sebelum bridge agar tebal bridge tetap presisi (mis. 4 mm)
+    // dan kecualikan simbol dari perhitungan lebar maupun tinggi referensi huruf.
+    const origGapsMm: number[] = [0];
+    for (let i = 1; i < placedGlyphs.length; i++) {
+      origGapsMm.push(placedGlyphs[i]!.item.bounds.left - placedGlyphs[i - 1]!.item.bounds.right);
+    }
 
+    const rawW = Math.max(0.1, maxRight - minLeft);
+    let metricRawW = rawW;
+    if (hasMetricGlyphs) {
+      if (metricGlyphs.length === 1) {
+        metricRawW = Math.max(0.1, metricGlyphs[0]!.item.bounds.width);
+      } else if (rawW > symbolAdvanceTotalMm + 0.5) {
+        metricRawW = rawW - symbolAdvanceTotalMm;
+      }
+    }
+
+    const scaleX = targetWidthMm / metricRawW;
+    const scaleY = metricRawH !== null ? targetHeightMm / metricRawH : 1;
+
+    let xCursor = minLeft * scaleX;
     minLeft = Infinity;
     maxRight = -Infinity;
     minTop = Infinity;
     maxBottom = -Infinity;
 
-    for (const rec of placedGlyphs) {
-      rec.item.scale(scaleX, scaleY, originScale);
+    for (let i = 0; i < placedGlyphs.length; i++) {
+      const rec = placedGlyphs[i]!;
+      const isAlnum = IS_ALPHANUMERIC_CHAR.test(rec.char);
+      const itemScaleX = hasMetricGlyphs && !isAlnum ? scaleY : scaleX;
+      rec.item.scale(itemScaleX, scaleY, new scope.Point(rec.item.bounds.left, 0));
+
+      if (i > 0) {
+        xCursor += origGapsMm[i]! * scaleX;
+      }
+
+      const dx = xCursor - rec.item.bounds.left;
+      rec.item.translate(new scope.Point(dx, 0));
+      xCursor = rec.item.bounds.right;
+
       rec.centerX = rec.item.bounds.center.x;
       rec.arcAnchor = new scope.Point(rec.centerX, 0);
       if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
@@ -565,8 +605,10 @@ export function buildTextLineItems(
   // Pada mode Weld Script, penskalaan targetWidthCm diterapkan sesudah Boolean Union agar sambungan ekor huruf tidak terputus.
   if (targetWidthMm !== null && lineSpec.joinMode === 'weld' && combinedBounds) {
     const rawW = Math.max(0.1, combinedBounds.width);
+    const weldRefW =
+      hasMetricGlyphs && rawW > symbolAdvanceTotalMm + 5 ? rawW - symbolAdvanceTotalMm : rawW;
     const weldRefH = metricRawH ?? Math.max(0.1, combinedBounds.height);
-    const scaleX = targetWidthMm / rawW;
+    const scaleX = targetWidthMm / weldRefW;
     const scaleY = Math.abs(clampedArcDeg) < 0.05 ? targetHeightMm / weldRefH : scaleX;
     const pivot = combinedBounds.topLeft;
 

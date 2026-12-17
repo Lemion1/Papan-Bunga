@@ -314,6 +314,18 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
     path: commaPath,
   });
 
+  // '&': simbol yang menjulang melewati cap-height sekaligus turun di bawah baseline (-150..760).
+  const ampPath = new opentype.Path();
+  addRectContour(ampPath, 60, -150, 440, 760, true);
+  addRectContour(ampPath, 160, 430, 340, 620, false);
+  addRectContour(ampPath, 160, 40, 340, 260, false);
+  const ampersandGlyph = new opentype.Glyph({
+    name: 'ampersand',
+    unicode: '&'.charCodeAt(0),
+    advanceWidth: 500,
+    path: ampPath,
+  });
+
   const font = new opentype.Font({
     familyName: 'StyroWorkshopTest',
     styleName: 'Regular',
@@ -339,6 +351,7 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
       aLowGlyph,
       eLowGlyph,
       commaGlyph,
+      ampersandGlyph,
     ],
   });
 

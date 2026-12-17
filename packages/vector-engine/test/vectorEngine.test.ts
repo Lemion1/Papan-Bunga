@@ -950,13 +950,15 @@ describe('@styro/vector-engine core rules', () => {
     expect(withoutComma.paths).toHaveLength(2);
     expect(withComma.paths).toHaveLength(2);
 
-    // Tinggi kata kedua ("OB") harus tetap tepat 100 mm dan identik dengan versi tanpa koma.
+    // Tinggi dan lebar kata kedua ("OB") harus tetap identik dengan versi tanpa koma.
     const obWithoutComma = withoutComma.paths[1]!.boundsMm.height;
+    const obWidthWithoutComma = withoutComma.paths[1]!.boundsMm.width;
     const obWithComma = withComma.paths[1]!.boundsMm.height;
     expect(obWithoutComma).toBeCloseTo(100, 0);
     expect(obWithComma).toBeCloseTo(obWithoutComma, 0);
+    expect(withComma.paths[1]!.boundsMm.width).toBeCloseTo(obWidthWithoutComma, 0);
 
-    // Cek juga mode Normal ("H," dengan targetWidthCm): huruf H tetap tepat 100 mm.
+    // Cek juga mode Normal ("H," dengan targetWidthCm): huruf H tetap tepat 400 x 100 mm.
     const normalWithComma = compileBoardGeometry(
       makeBoard([
         makeLine({
@@ -972,5 +974,42 @@ describe('@styro/vector-engine core rules', () => {
     );
     expect(normalWithComma.paths).toHaveLength(2);
     expect(normalWithComma.paths[0]!.boundsMm.height).toBeCloseTo(100, 0);
+    expect(normalWithComma.paths[0]!.boundsMm.width).toBeCloseTo(400, 0);
+
+    // Simbol lain seperti '&' juga tidak boleh mengecilkan tinggi maupun lebar huruf.
+    const withAmpersand = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'amp-comma',
+          text: 'AB & OB',
+          joinMode: 'bridge',
+          letterHeightCm: 10,
+          targetWidthCm: 80,
+          bridge: sharedBridge,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+    expect(withAmpersand.paths).toHaveLength(3);
+    expect(withAmpersand.paths[2]!.boundsMm.height).toBeCloseTo(obWithoutComma, 0);
+    expect(withAmpersand.paths[2]!.boundsMm.width).toBeCloseTo(obWidthWithoutComma, 0);
+
+    const normalWithAmpersand = compileBoardGeometry(
+      makeBoard([
+        makeLine({
+          id: 'norm-amp',
+          text: 'H&',
+          joinMode: 'normal',
+          letterHeightCm: 10,
+          targetWidthCm: 40,
+        }),
+      ]),
+      registry,
+      { applyNesting: false }
+    );
+    expect(normalWithAmpersand.paths).toHaveLength(2);
+    expect(normalWithAmpersand.paths[0]!.boundsMm.height).toBeCloseTo(100, 0);
+    expect(normalWithAmpersand.paths[0]!.boundsMm.width).toBeCloseTo(400, 0);
   });
 });

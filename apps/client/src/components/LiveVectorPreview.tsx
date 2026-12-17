@@ -102,6 +102,33 @@ export function LiveVectorPreview({
   const boardWidthMm = Math.max(10, design.widthCm * 10);
   const boardHeightMm = Math.max(10, design.heightCm * 10);
 
+  const designViewport = useMemo(() => {
+    const baseW = Math.max(boardWidthMm, 2000);
+    const baseH = Math.max(boardHeightMm, 1200);
+    const bounds = !isCuttingView ? compilation.result?.contentBoundsMm : null;
+    if (!bounds) {
+      return { minX: 0, minY: 0, width: baseW, height: baseH };
+    }
+    const padMm = 60;
+    const minX = bounds.x < 0 ? bounds.x - padMm : 0;
+    const minY = bounds.y < 0 ? bounds.y - padMm : 0;
+    const maxX = Math.max(baseW, bounds.x + bounds.width + padMm);
+    const maxY = Math.max(baseH, bounds.y + bounds.height + padMm);
+    return {
+      minX,
+      minY,
+      width: maxX - minX,
+      height: maxY - minY,
+    };
+  }, [boardWidthMm, boardHeightMm, isCuttingView, compilation.result]);
+
+  const viewMinX = isCuttingView ? 0 : designViewport.minX;
+  const viewMinY = isCuttingView ? 0 : designViewport.minY;
+  const viewWidthMm = isCuttingView ? boardWidthMm : designViewport.width;
+  const viewHeightMm = isCuttingView ? boardHeightMm : designViewport.height;
+  const foamGuideX = viewMinX + (viewWidthMm - boardWidthMm) / 2;
+  const foamGuideY = viewMinY + (viewHeightMm - boardHeightMm) / 2;
+
   const lineBoundsMap = useMemo(() => {
     const map = new Map<string, { minX: number; minY: number; maxX: number; maxY: number }>();
     if (!compilation.result || isCuttingView) {
@@ -165,8 +192,8 @@ export function LiveVectorPreview({
       initialXMm: lineSpec.xMm,
       initialYMm: lineSpec.yMm,
       alignCenter: lineSpec.alignCenter,
-      pxPerMmX: rect.width / boardWidthMm,
-      pxPerMmY: rect.height / boardHeightMm,
+      pxPerMmX: rect.width / viewWidthMm,
+      pxPerMmY: rect.height / viewHeightMm,
     };
   };
 
@@ -196,7 +223,7 @@ export function LiveVectorPreview({
   };
 
   const showLightCuttingSheet = wireframeMode || isCuttingView;
-  const wireframeStrokeWidth = Math.max(0.8, (boardWidthMm / 950) / zoom);
+  const wireframeStrokeWidth = Math.max(0.8, (viewWidthMm / 950) / zoom);
   const nestingStats = compilation.result?.nestingStats;
   const sheetCount = isCuttingView ? (compilation.result?.sheetCount ?? 1) : 1;
   const safeSheetIndex = isCuttingView ? Math.min(activeSheetIndex, Math.max(0, sheetCount - 1)) : 0;
@@ -260,14 +287,14 @@ export function LiveVectorPreview({
           <h2 id="heading-live-preview" className="text-base font-bold">
             {isCuttingView
               ? `Pola Potong CNC (${design.widthCm} x ${design.heightCm} cm)`
-              : `Pratinjau Desain Papan (${design.widthCm} x ${design.heightCm} cm)`}
+              : `Pratinjau Desain Papan (${Math.round(viewWidthMm / 10)} x ${Math.round(viewHeightMm / 10)} cm)`}
           </h2>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             {isCuttingView
               ? nestingEnabled
                 ? `Auto-Nesting aktif: celah pahat ${design.nesting?.partGapMm ?? 6} mm, identik 100% dengan file .svg/.tap`
                 : `Pola potong mengikuti posisi desain dengan margin ${design.originMarginMm} mm`
-              : 'Sentuh atau seret baris teks untuk menyusun komposisi papan bunga'}
+              : `Kanvas desain bebas (lebih luas dari busa ${design.widthCm} x ${design.heightCm} cm). Saat masuk Pola Potong otomatis disesuaikan ke ukuran busa.`}
           </p>
         </div>
 
@@ -553,17 +580,25 @@ export function LiveVectorPreview({
 
       {isOutOfBounds && (
         <div
-          role="alert"
+          role={!isCuttingView && nestingEnabled ? 'status' : 'alert'}
           className="rounded-lg border px-3 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2"
-          style={{
-            backgroundColor: 'var(--status-warn-bg)',
-            color: 'var(--status-warn-text)',
-            borderColor: 'var(--status-warn-border)',
-          }}
+          style={
+            !isCuttingView && nestingEnabled
+              ? {
+                  backgroundColor: 'var(--status-ok-bg)',
+                  color: 'var(--status-ok-text)',
+                  borderColor: 'var(--status-ok-border)',
+                }
+              : {
+                  backgroundColor: 'var(--status-warn-bg)',
+                  color: 'var(--status-warn-text)',
+                  borderColor: 'var(--status-warn-border)',
+                }
+          }
         >
           <span>
             {!isCuttingView && nestingEnabled
-              ? `Potongan melebihi 1 lembaran (${design.widthCm} x ${design.heightCm} cm). Buka Pola Potong (Hemat Bahan) untuk melihat pembagian Lembar 1, Lembar 2, dst.`
+              ? `Desain lebih besar dari 1 busa (${design.widthCm} x ${design.heightCm} cm). Saat masuk Pola Potong (Hemat Bahan), potongan otomatis ditata & dibagi sesuai ukuran busa.`
               : isCuttingView && !nestingEnabled
                 ? `Sebagian potongan melebihi area ${design.widthCm} x ${design.heightCm} cm. Aktifkan "Hemat Bahan (Auto-Nesting)" di bawah agar otomatis dibagi ke beberapa lembar.`
                 : `Peringatan batas lembaran: Sebagian potongan melebihi area ${design.widthCm} x ${design.heightCm} cm. Perkecil tinggi huruf atau perbesar ukuran lembaran.`}
@@ -626,7 +661,7 @@ export function LiveVectorPreview({
           >
             <svg
               ref={svgRef}
-              viewBox={`0 0 ${boardWidthMm} ${boardHeightMm}`}
+              viewBox={`${viewMinX} ${viewMinY} ${viewWidthMm} ${viewHeightMm}`}
               className="w-full h-auto block select-none touch-auto rounded"
               role="img"
               aria-label={`Pratinjau papan sterofoam ukuran ${design.widthCm} kali ${design.heightCm} sentimeter`}
@@ -635,6 +670,32 @@ export function LiveVectorPreview({
                 border: showLightCuttingSheet ? '1.5px solid #0F172A' : '1.5px solid #475569',
               }}
             >
+              {!isCuttingView && (
+                <g pointerEvents="none">
+                  <rect
+                    x={foamGuideX}
+                    y={foamGuideY}
+                    width={boardWidthMm}
+                    height={boardHeightMm}
+                    fill="none"
+                    stroke={showLightCuttingSheet ? '#0F766E' : '#34D399'}
+                    strokeOpacity={0.55}
+                    strokeWidth={Math.max(1.5, viewWidthMm / 700)}
+                    strokeDasharray={`${viewWidthMm / 95} ${viewWidthMm / 130}`}
+                  />
+                  <text
+                    x={foamGuideX + boardWidthMm / 2}
+                    y={foamGuideY + Math.max(32, viewHeightMm / 36)}
+                    textAnchor="middle"
+                    fill={showLightCuttingSheet ? '#0F766E' : '#6EE7B7'}
+                    fillOpacity={0.85}
+                    fontSize={Math.max(24, viewHeightMm / 40)}
+                    fontFamily="monospace"
+                  >
+                    Batas 1 busa: {design.widthCm} x {design.heightCm} cm
+                  </text>
+                </g>
+              )}
               {isCuttingView && !isBottomCorner && usedBottomY > 0 && usedBottomY + partGapMm < boardHeightMm - 15 && (
                 <>
                   <rect
@@ -736,11 +797,11 @@ export function LiveVectorPreview({
 
               {compilation.result.paths.length === 0 && (
                 <text
-                  x={boardWidthMm / 2}
-                  y={boardHeightMm / 2}
+                  x={viewMinX + viewWidthMm / 2}
+                  y={viewMinY + viewHeightMm / 2}
                   textAnchor="middle"
                   fill={showLightCuttingSheet ? '#475569' : '#CBD5E1'}
-                  fontSize={Math.max(28, boardHeightMm / 18)}
+                  fontSize={Math.max(28, viewHeightMm / 18)}
                 >
                   Ketik teks pada panel baris untuk melihat hasil vektor
                 </text>
@@ -777,8 +838,8 @@ export function LiveVectorPreview({
                               : '#34D399'
                             : 'transparent'
                         }
-                        strokeWidth={Math.max(2, boardWidthMm / 650)}
-                        strokeDasharray={`${boardWidthMm / 150} ${boardWidthMm / 200}`}
+                        strokeWidth={Math.max(2, viewWidthMm / 650)}
+                        strokeDasharray={`${viewWidthMm / 150} ${viewWidthMm / 200}`}
                       />
                     )}
                     {linePaths.map((entry, idx) => (
@@ -808,7 +869,7 @@ export function LiveVectorPreview({
                         strokeWidth={
                           wireframeMode || isCuttingView
                             ? wireframeStrokeWidth
-                            : Math.max(1, boardWidthMm / 1100)
+                            : Math.max(1, viewWidthMm / 1100)
                         }
                       />
                     ))}
