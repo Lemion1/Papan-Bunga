@@ -1,8 +1,8 @@
 {
   "name": "@styro/client",
-  "version": "1.4.1",
-  "versionCode": 26,
-  "releaseNotes": "Auto-Bridge kini memprioritaskan jarak terdekat lalu menyejajarkan tinggi semua sambungan dalam satu kata serta menjauhi tepi bawah.",
+  "version": "1.4.2",
+  "versionCode": 27,
+  "releaseNotes": "Simbol dan tanda baca kini tidak diberi bridge, dan huruf bertitik seperti i/j otomatis tersambung dengan bridge tipis agar tidak terlepas saat dipotong CNC.",
   "private": true,
   "type": "module",
   "scripts": {

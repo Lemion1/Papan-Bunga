@@ -199,8 +199,8 @@ describe('@styro/vector-engine core rules', () => {
     expect(wordAku!.outerContours).toBe(1);
     expect(wordAku!.innerHoles).toBe(1);
 
-    // Kata "ki" pada rasio tinggi 80% otomatis turun ke batang i sehingga batang menyatu ke k (1 kontur gabungan + 1 titik i).
-    expect(wordKi!.outerContours).toBe(2);
+    // Kata "ki" pada mode bridge menyatukan k dengan batang i, lalu titik i disambung bridge tipis ke batang i (total 1 kontur luar).
+    expect(wordKi!.outerContours).toBe(1);
     expect(wordKi!.innerHoles).toBe(0);
   });
 
@@ -948,15 +948,16 @@ describe('@styro/vector-engine core rules', () => {
     );
 
     expect(withoutComma.paths).toHaveLength(2);
-    expect(withComma.paths).toHaveLength(2);
+    expect(withComma.paths).toHaveLength(3);
 
-    // Tinggi dan lebar kata kedua ("OB") harus tetap identik dengan versi tanpa koma.
+    // Tinggi dan lebar kata pertama ("AB") dan kata kedua ("OB") tetap identik karena koma tidak menerima bridge.
     const obWithoutComma = withoutComma.paths[1]!.boundsMm.height;
     const obWidthWithoutComma = withoutComma.paths[1]!.boundsMm.width;
-    const obWithComma = withComma.paths[1]!.boundsMm.height;
+    const obWithComma = withComma.paths[2]!.boundsMm.height;
+    expect(withComma.paths[0]!.boundsMm.width).toBeCloseTo(withoutComma.paths[0]!.boundsMm.width, 0);
     expect(obWithoutComma).toBeCloseTo(100, 0);
     expect(obWithComma).toBeCloseTo(obWithoutComma, 0);
-    expect(withComma.paths[1]!.boundsMm.width).toBeCloseTo(obWidthWithoutComma, 0);
+    expect(withComma.paths[2]!.boundsMm.width).toBeCloseTo(obWidthWithoutComma, 0);
 
     // Cek juga mode Normal ("H," dengan targetWidthCm): huruf H tetap tepat 400 x 100 mm.
     const normalWithComma = compileBoardGeometry(
@@ -1264,6 +1265,136 @@ describe('@styro/vector-engine core rules', () => {
       // Kedua bridge wajib sama rata (selisih vertikal <= 3 mm) dan berada di area palang atas T.
       expect(Math.abs(yCenter1 - yCenter2)).toBeLessThanOrEqual(3);
       expect(yCenter1).toBeLessThan(hutBounds.y + 30);
+    } finally {
+      scope.project.clear();
+    }
+  });
+
+  it('tidak memberi bridge pada simbol dan tanda baca meskipun berdempetan dengan huruf', () => {
+    const abCommaOb = compileBoardGeometry(
+      makeBoard([makeLine({ id: 'sym-comma', text: 'AB,OB', joinMode: 'bridge', letterSpacingMm: 6 })]),
+      registry,
+      { applyNesting: false, applyAutoAlignOrigin: false }
+    );
+    expect(abCommaOb.paths).toHaveLength(3);
+
+    const abDotOb = compileBoardGeometry(
+      makeBoard([makeLine({ id: 'sym-dot', text: 'AB.OB', joinMode: 'bridge', letterSpacingMm: 6 })]),
+      registry,
+      { applyNesting: false, applyAutoAlignOrigin: false }
+    );
+    expect(abDotOb.paths).toHaveLength(3);
+
+    const abAmpOb = compileBoardGeometry(
+      makeBoard([makeLine({ id: 'sym-amp', text: 'AB&OB', joinMode: 'bridge', letterSpacingMm: 6 })]),
+      registry,
+      { applyNesting: false, applyAutoAlignOrigin: false }
+    );
+    expect(abAmpOb.paths).toHaveLength(3);
+
+    const hDot = compileBoardGeometry(
+      makeBoard([makeLine({ id: 'sym-hdot', text: 'H.', joinMode: 'bridge', letterSpacingMm: 6 })]),
+      registry,
+      { applyNesting: false, applyAutoAlignOrigin: false }
+    );
+    expect(hDot.paths).toHaveLength(2);
+    expect(hDot.paths[0]!.outerContours).toBe(1);
+    expect(hDot.paths[1]!.outerContours).toBe(1);
+  });
+
+  it('menghubungkan titik pada huruf bertitik seperti i dan j dengan bridge tipis agar tidak terlepas', () => {
+    const scope = createHeadlessPaperScope();
+    try {
+      const normalI = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'norm-i',
+            text: 'i',
+            joinMode: 'normal',
+            letterHeightCm: 10,
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(normalI.paths).toHaveLength(1);
+      expect(normalI.paths[0]!.outerContours).toBe(2);
+
+      const bridgedI = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'bridge-i',
+            text: 'i',
+            joinMode: 'bridge',
+            letterHeightCm: 10,
+            bridge: {
+              thicknessMm: 4,
+              positionMode: 'auto',
+              verticalRatioPercent: 50,
+              overlapMm: 1.2,
+            },
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(bridgedI.paths).toHaveLength(1);
+      expect(bridgedI.paths[0]!.outerContours).toBe(1);
+      expect(bridgedI.paths[0]!.innerHoles).toBe(0);
+
+      // Uji lebar bridge tipis pada celah antara titik (y ~ 570..690 font unit) dan batang (y ~ 0..480 font unit).
+      // Pada tinggi 10 cm (100 mm, capHeight 700 -> fontSize 142.86 mm), celah berada sekitar 25% dari atas huruf.
+      const iItem = new scope.CompoundPath(bridgedI.paths[0]!.pathDataMm);
+      const iBounds = bridgedI.paths[0]!.boundsMm;
+      const gapY = iBounds.y + iBounds.height * 0.25;
+      const ray = new scope.Path.Line({
+        from: [iBounds.x - 5, gapY],
+        to: [iBounds.x + iBounds.width + 5, gapY],
+        insert: false,
+      });
+      const hits = iItem.getIntersections(ray).sort((a, b) => a.point.x - b.point.x);
+      expect(hits.length).toBeGreaterThanOrEqual(2);
+      const thinWidthMm = hits[hits.length - 1]!.point.x - hits[0]!.point.x;
+      expect(thinWidthMm).toBeGreaterThanOrEqual(1.2);
+      expect(thinWidthMm).toBeLessThanOrEqual(3.0);
+      expect(thinWidthMm).toBeLessThan(4.0);
+      expect(thinWidthMm).toBeLessThan(iBounds.width);
+
+      // Pastikan 'j' tetap tersambung titiknya dan descender j tidak mengecilkan tinggi relatif terhadap 'H'.
+      const bridgedHj = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'bridge-hj',
+            text: 'Hj',
+            joinMode: 'bridge',
+            letterHeightCm: 10,
+            letterSpacingMm: 6,
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(bridgedHj.paths).toHaveLength(1);
+      expect(bridgedHj.paths[0]!.outerContours).toBe(1);
+      expect(bridgedHj.paths[0]!.innerHoles).toBe(0);
+
+      // Teks melengkung dengan huruf 'i' ("ki" arc +45 deg) tetap menyatu utuh.
+      const arcKi = compileBoardGeometry(
+        makeBoard([
+          makeLine({
+            id: 'arc-ki',
+            text: 'ki',
+            joinMode: 'bridge',
+            letterHeightCm: 10,
+            arcAngleDeg: 45,
+          }),
+        ]),
+        registry,
+        { applyNesting: false, applyAutoAlignOrigin: false }
+      );
+      expect(arcKi.paths).toHaveLength(1);
+      expect(arcKi.paths[0]!.outerContours).toBe(1);
+      expect(arcKi.paths[0]!.innerHoles).toBe(0);
     } finally {
       scope.project.clear();
     }

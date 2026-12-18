@@ -418,6 +418,191 @@ function uniteItemsBalanced(items: paper.PathItem[]): paper.PathItem {
   return current[0]!;
 }
 
+interface DetachedPairSample {
+  pD: paper.Point;
+  pA: paper.Point;
+  dist: number;
+}
+
+function samplePathPairDistances(
+  detached: paper.Path,
+  anchor: paper.Path,
+  sampleCount = 32
+): { minDist: number; samples: DetachedPairSample[] } {
+  const len = detached.length;
+  if (len <= 1e-4) {
+    const pt = detached.bounds.center;
+    const pA = anchor.getNearestPoint(pt);
+    const dist = pt.getDistance(pA);
+    return { minDist: dist, samples: [{ pD: pt, pA, dist }] };
+  }
+
+  const samples: DetachedPairSample[] = [];
+  let minDist = Infinity;
+  for (let k = 0; k < sampleCount; k++) {
+    const pD = detached.getPointAt((k / sampleCount) * len);
+    if (!pD) {
+      continue;
+    }
+    const pA = anchor.getNearestPoint(pD);
+    const dist = pD.getDistance(pA);
+    samples.push({ pD, pA, dist });
+    if (dist < minDist) {
+      minDist = dist;
+    }
+  }
+
+  return { minDist, samples };
+}
+
+function bridgeDetachedLetterParts(
+  scope: HeadlessPaperScope,
+  glyphItem: paper.PathItem,
+  bridgeConfig: BridgeConfig
+): paper.PathItem {
+  if (glyphItem.className !== 'CompoundPath') {
+    return glyphItem;
+  }
+
+  const children = ((glyphItem as paper.CompoundPath).children ?? []) as paper.Path[];
+  const validChildren = children.filter((c) => Math.abs(c.area) > 1e-4);
+  let outerPaths = validChildren.filter((c) => c.area > 0);
+  if (outerPaths.length === 0 && validChildren.length > 0) {
+    outerPaths = validChildren;
+  }
+  if (outerPaths.length < 2) {
+    return glyphItem;
+  }
+
+  const sortedOuters = [...outerPaths].sort((a, b) => Math.abs(b.area) - Math.abs(a.area));
+  const connected: paper.Path[] = [sortedOuters[0]!];
+  const remaining: paper.Path[] = sortedOuters.slice(1);
+  const dotBridges: paper.PathItem[] = [];
+
+  while (remaining.length > 0) {
+    let bestRemIdx = 0;
+    let bestAnchor = connected[0]!;
+    let bestMinDist = Infinity;
+    let bestSamples: DetachedPairSample[] = [];
+
+    for (let r = 0; r < remaining.length; r++) {
+      const candidate = remaining[r]!;
+      for (const anchor of connected) {
+        const measured = samplePathPairDistances(candidate, anchor, 32);
+        if (measured.minDist < bestMinDist) {
+          bestMinDist = measured.minDist;
+          bestRemIdx = r;
+          bestAnchor = anchor;
+          bestSamples = measured.samples;
+        }
+      }
+    }
+
+    const detached = remaining.splice(bestRemIdx, 1)[0]!;
+    const minPartWidth = Math.min(detached.bounds.width, bestAnchor.bounds.width);
+    const minSafeWidth = Math.min(1.2, Math.max(0.6, minPartWidth * 0.35));
+    const dotBridgeWidthMm = clamp(
+      Math.min(bridgeConfig.thicknessMm * 0.5, minPartWidth * 0.4),
+      minSafeWidth,
+      3.0
+    );
+
+    const overlapLeft = Math.max(detached.bounds.left, bestAnchor.bounds.left);
+    const overlapRight = Math.min(detached.bounds.right, bestAnchor.bounds.right);
+    const overlapWidth = overlapRight - overlapLeft;
+    const detachedAbove = detached.bounds.bottom <= bestAnchor.bounds.top + 0.2;
+    const detachedBelow = bestAnchor.bounds.bottom <= detached.bounds.top + 0.2;
+
+    let bridgeRect: paper.PathItem | null = null;
+
+    if ((detachedAbove || detachedBelow) && overlapWidth >= 0.8) {
+      const cx = (overlapLeft + overlapRight) * 0.5;
+      const minY = Math.min(detached.bounds.top, bestAnchor.bounds.top) - 5;
+      const maxY = Math.max(detached.bounds.bottom, bestAnchor.bounds.bottom) + 5;
+      const ray = new scope.Path.Line({
+        from: [cx, minY],
+        to: [cx, maxY],
+        insert: false,
+      });
+
+      const dHits = detached.getIntersections(ray);
+      const aHits = bestAnchor.getIntersections(ray);
+
+      if (dHits.length > 0 && aHits.length > 0) {
+        const upperHits = detachedAbove ? dHits : aHits;
+        const lowerHits = detachedAbove ? aHits : dHits;
+
+        let yUpperMax = -Infinity;
+        let yUpperMin = Infinity;
+        for (const hit of upperHits) {
+          if (hit.point.y > yUpperMax) yUpperMax = hit.point.y;
+          if (hit.point.y < yUpperMin) yUpperMin = hit.point.y;
+        }
+
+        let yLowerMin = Infinity;
+        let yLowerMax = -Infinity;
+        for (const hit of lowerHits) {
+          if (hit.point.y < yLowerMin) yLowerMin = hit.point.y;
+          if (hit.point.y > yLowerMax) yLowerMax = hit.point.y;
+        }
+
+        const upperSpan = Math.max(0.4, yUpperMax - yUpperMin);
+        const lowerSpan = Math.max(0.4, yLowerMax - yLowerMin);
+        const penUpper = Math.min(Math.max(0.8, bridgeConfig.overlapMm), upperSpan * 0.45);
+        const penLower = Math.min(Math.max(0.8, bridgeConfig.overlapMm), lowerSpan * 0.45);
+
+        const yStart = yUpperMax - penUpper;
+        const yEnd = yLowerMin + penLower;
+        bridgeRect = new scope.Path.Rectangle({
+          point: [cx - dotBridgeWidthMm * 0.5, yStart],
+          size: [dotBridgeWidthMm, Math.max(0.5, yEnd - yStart)],
+          insert: false,
+        });
+      }
+    }
+
+    if (!bridgeRect && bestSamples.length > 0) {
+      const nearBest = bestSamples.filter((s) => s.dist <= bestMinDist + 0.35);
+      const chosen = nearBest[Math.floor(nearBest.length / 2)] ?? bestSamples[0]!;
+      const pStart = detached.getNearestPoint(chosen.pA);
+      const pEnd = bestAnchor.getNearestPoint(pStart);
+      const segLen = pStart.getDistance(pEnd);
+      const minDim = Math.min(
+        detached.bounds.width,
+        detached.bounds.height,
+        bestAnchor.bounds.width,
+        bestAnchor.bounds.height
+      );
+      const pen = Math.min(Math.max(0.8, bridgeConfig.overlapMm), Math.max(0.3, minDim * 0.35));
+      const totalLen = Math.max(0.8, segLen + pen * 2);
+      const midX = (pStart.x + pEnd.x) * 0.5;
+      const midY = (pStart.y + pEnd.y) * 0.5;
+
+      const rect = new scope.Path.Rectangle({
+        point: [midX - totalLen * 0.5, midY - dotBridgeWidthMm * 0.5],
+        size: [totalLen, dotBridgeWidthMm],
+        insert: false,
+      });
+      if (segLen > 1e-4) {
+        const angleDeg = Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x) * (180 / Math.PI);
+        rect.rotate(angleDeg, new scope.Point(midX, midY));
+      }
+      bridgeRect = rect;
+    }
+
+    if (bridgeRect) {
+      dotBridges.push(bridgeRect);
+    }
+    connected.push(detached);
+  }
+
+  if (dotBridges.length === 0) {
+    return glyphItem;
+  }
+
+  return uniteItemsBalanced([glyphItem, ...dotBridges]);
+}
+
 export interface BuiltLineItems {
   lineId: string;
   entries: Array<{
@@ -662,6 +847,22 @@ export function buildTextLineItems(
     }
   }
 
+  if (lineSpec.joinMode !== 'normal') {
+    minLeft = Infinity;
+    maxRight = -Infinity;
+    minTop = Infinity;
+    maxBottom = -Infinity;
+    for (const rec of placedGlyphs) {
+      if (IS_ALPHANUMERIC_CHAR.test(rec.char)) {
+        rec.item = bridgeDetachedLetterParts(scope, rec.item, lineSpec.bridge);
+      }
+      if (rec.item.bounds.left < minLeft) minLeft = rec.item.bounds.left;
+      if (rec.item.bounds.right > maxRight) maxRight = rec.item.bounds.right;
+      if (rec.item.bounds.top < minTop) minTop = rec.item.bounds.top;
+      if (rec.item.bounds.bottom > maxBottom) maxBottom = rec.item.bounds.bottom;
+    }
+  }
+
   const lineSpanMm = Math.max(0.1, maxRight - minLeft);
   const lineMidX = (minLeft + maxRight) * 0.5;
   const heightAboveBaselineMm = Math.max(0, -minTop);
@@ -748,37 +949,69 @@ export function buildTextLineItems(
       continue;
     }
 
-    // Mode 'bridge' (Auto-Bridge A-k-u): analisis semua pasangan huruf dalam kata dulu,
-    // lalu pilih satu tinggi sejajar (jika mode 'auto') yang tetap terdekat & tidak di bawah mentok.
-    const analyses: Array<PairBridgeAnalysis | null> = [];
-    for (let i = 0; i < wordGlyphs.length - 1; i++) {
-      analyses.push(
-        analyzePairBridgeCandidates(scope, wordGlyphs[i]!, wordGlyphs[i + 1]!, lineSpec.bridge)
-      );
-    }
-
-    const wordTargetRatio =
-      lineSpec.bridge.positionMode === 'auto'
-        ? chooseWordLevelBridgeRatio(analyses)
-        : undefined;
-
-    const wordParts: paper.PathItem[] = [wordGlyphs[0]!.item];
-    for (let i = 0; i < wordGlyphs.length - 1; i++) {
-      const analysis = analyses[i];
-      const bridgeRect = analysis
-        ? buildBridgeRectFromAnalysis(scope, analysis, lineSpec.bridge, wordTargetRatio)
-        : null;
-      if (bridgeRect) {
-        wordParts.push(bridgeRect);
+    // Mode 'bridge' (Auto-Bridge A-k-u): simbol/tanda baca dibiarkan mandiri tanpa bridge,
+    // sedangkan huruf/angka berurutan dianalisis untuk mendapat tinggi sejajar yang terdekat.
+    const flushAlnumRun = (run: PlacedGlyphRecord[]): void => {
+      if (run.length === 0) {
+        return;
       }
-      wordParts.push(wordGlyphs[i + 1]!.item);
+      if (run.length === 1) {
+        finalEntries.push({
+          wordIndex: wIdx,
+          item: run[0]!.item,
+          averageTangentDeg: run[0]!.tangentAngleDeg,
+        });
+        return;
+      }
+
+      const analyses: Array<PairBridgeAnalysis | null> = [];
+      for (let i = 0; i < run.length - 1; i++) {
+        analyses.push(
+          analyzePairBridgeCandidates(scope, run[i]!, run[i + 1]!, lineSpec.bridge)
+        );
+      }
+
+      const wordTargetRatio =
+        lineSpec.bridge.positionMode === 'auto'
+          ? chooseWordLevelBridgeRatio(analyses)
+          : undefined;
+
+      const wordParts: paper.PathItem[] = [run[0]!.item];
+      for (let i = 0; i < run.length - 1; i++) {
+        const analysis = analyses[i];
+        const bridgeRect = analysis
+          ? buildBridgeRectFromAnalysis(scope, analysis, lineSpec.bridge, wordTargetRatio)
+          : null;
+        if (bridgeRect) {
+          wordParts.push(bridgeRect);
+        }
+        wordParts.push(run[i + 1]!.item);
+      }
+      const bridgedRun = uniteItemsBalanced(wordParts);
+      const avgRunTangentDeg =
+        run.reduce((sum, rec) => sum + rec.tangentAngleDeg, 0) / run.length;
+      finalEntries.push({
+        wordIndex: wIdx,
+        item: bridgedRun,
+        averageTangentDeg: avgRunTangentDeg,
+      });
+    };
+
+    let currentRun: PlacedGlyphRecord[] = [];
+    for (const rec of wordGlyphs) {
+      if (IS_ALPHANUMERIC_CHAR.test(rec.char)) {
+        currentRun.push(rec);
+      } else {
+        flushAlnumRun(currentRun);
+        currentRun = [];
+        finalEntries.push({
+          wordIndex: wIdx,
+          item: rec.item,
+          averageTangentDeg: rec.tangentAngleDeg,
+        });
+      }
     }
-    const bridgedWord = uniteItemsBalanced(wordParts);
-    finalEntries.push({
-      wordIndex: wIdx,
-      item: bridgedWord,
-      averageTangentDeg: avgWordTangentDeg,
-    });
+    flushAlnumRun(currentRun);
   }
 
   let combinedBounds: paper.Rectangle | null = null;

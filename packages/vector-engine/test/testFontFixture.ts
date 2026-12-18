@@ -351,6 +351,27 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
     path: yLowPath,
   });
 
+  // '.': tanda baca titik di baseline (0..120).
+  const periodPath = new opentype.Path();
+  addRectContour(periodPath, 60, 0, 180, 120, true);
+  const periodGlyph = new opentype.Glyph({
+    name: 'period',
+    unicode: '.'.charCodeAt(0),
+    advanceWidth: 240,
+    path: periodPath,
+  });
+
+  // 'j': huruf kecil dengan titik terpisah di atas dan ekor descender di bawah baseline (-200..480, titik 570..690).
+  const jLowPath = new opentype.Path();
+  addRectContour(jLowPath, 60, -200, 180, 480, true);
+  addRectContour(jLowPath, 60, 570, 180, 690, true);
+  const jLowGlyph = new opentype.Glyph({
+    name: 'j',
+    unicode: 'j'.charCodeAt(0),
+    advanceWidth: 240,
+    path: jLowPath,
+  });
+
   const font = new opentype.Font({
     familyName: 'StyroWorkshopTest',
     styleName: 'Regular',
@@ -379,6 +400,8 @@ export function createWorkshopTestFontBuffer(): ArrayBuffer {
       ampersandGlyph,
       gLowGlyph,
       yLowGlyph,
+      periodGlyph,
+      jLowGlyph,
     ],
   });
 
